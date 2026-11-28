@@ -106,7 +106,7 @@ const filterBar = createFilterBar({
 })
 
 const headState = h('div', { class: 'head-state' })
-const toolbar = h('div', { class: 'toolbar' }, headState, refreshButton, reviewButton, fetchButton, pushButton)
+const toolbar = h('div', { class: 'toolbar' }, headState, reviewButton, refreshButton, fetchButton, pushButton)
 // The search takes the full width of the commits; the filters get their own row under it.
 const searchRow = h('div', { class: 'search-row' }, h('label', { class: 'search' }, icon('search'), searchInput, regexToggle, caseToggle))
 const filterRow = h('div', { class: 'toolbar filters' }, ...filterBar.elements)
