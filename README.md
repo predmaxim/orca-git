@@ -53,24 +53,17 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   letters (added, modified, deleted, renamed), expand/collapse all. For each file the diff runs from its
   state before the earliest selected commit that touched it to its state after the latest one, so a
   selection across a merge works too. A click (or Enter) opens the file's diff in the Diff tab.
-  Under each file stand its **review notes**, as Azure DevOps lists threads in the file tree of a pull
-  request: the notes the file's diff shows (none under a file renamed without changes or changing type)
-  and the notes of another version of the file carried to it (from any commit but a later one in its
-  history, so also from another branch: see the Diff tab), at their new lines and with no mark, as in
-  the Diff tab; one row each: a dot of the state (hollow: not sent; yellow: sent, no answer yet; blue:
-  answered; green: confirmed or fixed), the first line, the start of the first message. Resolved notes
-  come last, with a check and pale; the file row counts the others. A new-side note of another version
-  whose lines this version changed is **outdated**: it stands at its own first line with a dashed dot,
-  among the open or the resolved ones as its state is, and the file row counts it while it is open; an
-  old-side one whose lines changed is not listed under the file. Hover a note
-  for its path, lines, side, state and whole first message (an outdated one also names the commit after
-  which its lines changed); a click (or Enter) opens the file in the Diff tab at the note's card, and on
-  an outdated note opens the commit it was written in, as its row in the tab's Notes list does (a refusal
-  shows in the banner). The rows follow every change of the notes, here or in the Diff tab. When the
-  notes cannot be loaded, the banner says so and the files show no notes.
   Tree keys (here and in the branch tree): ↑ / ↓ move between rows, → opens a folder or steps into it,
   ← closes it or steps up to the parent folder (from a note, to its file), Space opens or closes a
   folder; each tree is one Tab stop, and a redraw keeps its scroll position.
+- **Review** beside Refresh opens the committed changes on HEAD, from its common ancestor with
+  the local `origin/HEAD`. A repository with one differently named remote uses its default branch.
+  The Files section opens and the other sections fold. Expand Commits to search and filter the log.
+  All branch changes stay in Files, including commits outside the loaded log page. New commits
+  update the open diff automatically. Turning Review off restores the previous journal selection.
+  Comments can be read, written and sent in Review. In Files, click a note to open its lines.
+  The strip by the file scrollbar locates comments and drafts in different colors. A click centers
+  the file. A collapsed folder collects the marks of its descendants.
 - **Details section**: one row per selected commit (short hash, title, author); click a row to expand
   the full message, author, committer, date and branches. A single selected commit is expanded at once.
 - **Diff tab**: one editor tab per repository; the next file you open replaces its content. The tab's
@@ -96,28 +89,14 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   the tab anew each time it is shown again (another tab of its group was in front): it says "Loading…" until the
   worker answers, then opens where it was scrolled to (same opening, file and Whole file; cards of notes that come in
   after it above that place push it down), and a note being written comes back in its editor with its text and
-  images. Drafts stay in the frame's localStorage until saved or cancelled, the last ten per repository: one whose
-  file or thread the tab's new opening does not show waits for an opening that does. Merge
-  commits are compared with their first parent. The review has its own group at the end of the header,
-  after a divider: **Notes**, outlined, and **Send to an agent**, filled with Orca's primary color as the
-  tab's main action, each with its count in a circle.
-- **Review notes** in the Diff tab: select text in the code, then press **Note**, the button filled with Orca's
-  primary color that appears at the end of the selection, or `Ctrl+Shift+A`, and write a note for an agent in markdown (Enter saves,
-  Shift+Enter adds a line, Esc cancels). A note belongs to one side: the column the selection starts in
-  (split), or in unified the line it starts on (a deleted line is the old side, any other the new one);
-  while you select, the other side stays out of the selection. The note is tied to the content of the
-  file on its side (its blob), so it shows in every diff where that side is the same, also after a
-  rebase or an amend that left the file alone. In a diff whose side holds another version of the note's
-  file at the note's path (selecting the note's commit with later ones, a later commit, and also the
-  commit a fixup, squash or rebase made of the note's, or a commit of another branch), a note whose lines
-  that version did not change stands on their new lines, as if written there, without a mark; the worker
-  compares the two versions with `git diff`, as GitLab and Gerrit carry comments, and carries a note to
-  every version of its file but one whose commit is in the history of the note's (an older version). So
-  a note of a branch not merged yet shows, carried or outdated, on that file in the commits of other
-  branches too, and the notes of commits a rebase left behind on the older commits of the new base. A
-  new-side note whose lines changed is outdated and is not drawn in the code; an old-side note whose
-  lines changed is not shown in that diff. A file that changes type (a file turned into a symlink or
-  back) takes no notes and shows none, as it has none in the panel's Files section. A note is a
+  images. Drafts retain their text and attachments across file changes and updates to HEAD.
+  The Discussions and drafts button in Files also opens the review when the final diff is empty.
+- **Review notes** in the Diff tab: select text and press **Note** or `Ctrl+Shift+A`.
+  Enter saves the note, Shift+Enter adds a line and Esc cancels. The selection stays on the side of the diff where it started. The worker keeps the original side, file content, quoted range and discussion ID.
+  When lines move, the note follows them. A changed range goes in **Outdated** and its inline
+  card returns if its original range can be placed again. Open or resolve the discussion explicitly.
+  Existing threads keep messages, images and send history. Unassigned older discussions can be
+  included in the current review from the list. A note is a
   **thread**, as in Azure DevOps pull requests: its card stands under the last selected line, in the half of its side in split, with the selected text
   highlighted, and is no wider than 760 px, so its buttons stay next to its text. On top, where the note
   is ("Line 40 · new") and the thread's state (Resolved; Sent, no answer yet; Not sent; or the verdict of
@@ -153,20 +132,9 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   text says so under the field. An edit keeps the message's images as they are.
   A message shows its images as thumbnails 96 px high under its text; a click or Enter opens one over the
   tab with its name and size, and Esc, a click outside it or × closes it. Links open
-  in the browser. **Notes** in the tab's header counts the threads not resolved and lists every
-  thread of the repository with its file, lines, side, state, count of messages and the start of the
-  quote and of the first message, resolved ones last and dimmed. **Outdated** (a dashed label; its
-  tooltip names the note's commit) marks a new-side note of HEAD's history whose lines HEAD has changed,
-  or whose file HEAD no longer has; the note stays open until you resolve it. Copy all copies them as markdown with
-  every message under its author, Delete all asks once more and deletes every thread of the repository.
-  A click on a note opens it where it shows: in a file of the tab (also the file shown, when the note is carried to it), scrolled to, with Whole file when its
-  lines are outside the changed regions; else the tab opens the commit whose own diff writes the note's
-  content, scrolls to it there, and the panel showing that repository selects the commit in Commits (on
-  HEAD's history first, else among every branch; of two notes clicked in a row the later one wins, even
-  while the earlier one's commit is still being loaded) and highlights the note's file in Files, without
-  taking the keyboard. While a note or a reply you are writing holds text or images, the tab does not drop it
-  for another file or commit asked for from the panel or the Notes list: it shows the editor, says under it
-  that the other file opens once you save or cancel the note, and opens it then. Opening the list loads
+  in the browser. **Notes** opens the active review's discussions. Expand **Outdated** to read a thread's
+  original context or explicitly send an outdated comment. The drafts list keeps a draft accessible if
+  updated code removed its original anchor. Select new lines to continue it. Opening the list loads
   the notes again, so the agent's answers are read then too. Notes are kept in the plugin's storage, up
   to 200 per repository (see Limitations). When the notes cannot be loaded, the answers cannot be saved,
   or a delete, Send again, Resolved, Open again or the opening of a note's commit is refused, the Notes
@@ -174,7 +142,7 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   a line at the top of the list.
 - **Send notes to an agent**: **Send to an agent** in the Diff tab's header, with the count of unsent
   notes (shown while a note is unsent), opens a menu of agent kinds (the ones Orca lists, plus claude and codex; the last one used
-  first): all unsent notes, or only those of the file shown. The plugin writes a folder
+  first): all eligible unsent notes in this review, or only those of the file shown. The plugin writes a folder
   `.orca-git-log/review-<id>/` in the workspace with `notes.md` (every note: file, lines, the commit it
   was written on, an `Outdated:` line when HEAD changed its lines, as the Notes list marks it, the selected text, the whole thread of messages oldest first with the new ones marked NEW and each answer of the agent naming the messages it answers, and how to answer; the agent writes one answer file per thread, stored as the agent's message of that send), `SKILL.md` (a short guide for an
   independent reviewer) and an empty `answers/`, adds `.orca-git-log/` to the repository's
@@ -521,9 +489,9 @@ keeps them all.
   a worker's answer over 1 MiB. The panel sends only the selected commits and the clicked file, and the
   worker lists the files again: Orca refuses a frame message over 65 KiB ("message too large", Orca as of
   2026-11-13), which a list of a thousand files exceeds.
-- The Files section lists a selection while its files fit in Orca's 1 MiB answer: about 3,800 files with
+- In the journal, the Files section lists a selection while its files fit in Orca's 1 MiB answer: about 3,800 files with
   50-character paths, 1,600 renamed ones with 200-character paths (each file carries the ids of both its sides, for the review notes). A larger
-  selection shows Orca's refusal instead of the files, and its Diff tab cannot be opened from them.
+  journal selection shows Orca's refusal. Review loads the complete branch file list in pages.
 - The Diff tab keeps its selection, not its files: a new worker lists them again from git, and when the
   selected commits are gone (rebased away and collected), the tab shows its placeholder until you open a
   file again; when the plugin's storage cannot be read or git is stopped at its time limit, the tab shows
@@ -557,7 +525,7 @@ keeps them all.
   holds at most 1024 keys and one thread is one key: about a thousand threads across all repositories;
   5 MiB in total. The Notes list carries at most 900,000 bytes of notes (Orca
   limits a worker's answer to 1 MiB): unresolved notes first, then resolved, newest first; a warning
-  counts the ones left out, and Delete all removes those too.
+  counts the ones left out.
 - Pasting an image into a note needs Orca to hand the pasted file to the Diff tab; whether it does has not
   been checked in Orca yet. **Attach a file** works without it.
 

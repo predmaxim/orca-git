@@ -187,9 +187,10 @@ export function answerImages(root: string, answers: string, body: string): NoteI
 const DAY = 86400000
 
 /** Removes the files of the images folder that no message uses and that are older than a day (an upload never attached to a message). Best effort: never throws. */
-export function sweepImages(root: string, notes: ReviewNote[], now: number): void {
+export function sweepImages(root: string, notes: ReviewNote[], now: number, drafts: string[] = []): void {
   try {
     const used = new Set(notes.flatMap((n) => n.messages.flatMap((m) => (m.images ?? []).map((i) => i.id))))
+    drafts.forEach(id => used.add(id))
     if (!isFolder(join(root, FOLDER)) || !isFolder(imagesDir(root))) return
     for (const id of readdirSync(imagesDir(root))) {
       if (!IMAGE_ID.test(id) || used.has(id)) continue

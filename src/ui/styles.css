@@ -215,6 +215,15 @@ input[type='radio'] {
   min-height: 38px;
 }
 
+.tool[hidden] {
+  display: none;
+}
+
+.review-toggle[aria-pressed="true"] {
+  color: var(--primary-fg);
+  background: var(--primary);
+}
+
 .toolbar.filters {
   min-height: 0;
   padding: 0 8px 4px;
@@ -1801,6 +1810,63 @@ input[type='radio']:focus-visible {
   padding: 2px 0 6px;
 }
 
+/* The review strip sits next to the native scrollbar and leaves its thumb draggable. */
+.sec-body:has(> .ft-marks) {
+  position: relative;
+}
+
+.ft:has(+ .ft-marks) {
+  padding-right: 14px;
+}
+
+.ft-marks {
+  position: absolute;
+  width: 14px;
+  pointer-events: none;
+}
+
+.ft-mark {
+  position: absolute;
+  width: 100%;
+  border: 0;
+  padding: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.ft-mark:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+
+.ft-tick {
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  height: 3px;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.ft-tick.comment::before,
+.ft-tick.draft::after {
+  content: '';
+  position: absolute;
+  width: 50%;
+  height: 100%;
+}
+
+.ft-tick.comment::before {
+  left: 0;
+  background-color: var(--st-modified);
+}
+
+.ft-tick.draft::after {
+  right: 0;
+  background-color: var(--ref-head);
+}
+
 .ft-row {
   display: flex;
   align-items: center;
@@ -2678,6 +2744,27 @@ button.d-note-head:hover {
 .d-note-input {
   display: block;
   width: 100%;
+}
+
+.d-draft-host {
+  max-height: 45%;
+  overflow: auto;
+  flex: none;
+}
+
+.diff-view:has(> .d-draft-host.editor-only) > :not(.d-draft-host),
+.d-draft-host.editor-only .d-note-bar,
+.d-draft-host.editor-only .d-note-attach {
+  display: none;
+}
+
+.d-draft-host.editor-only {
+  max-height: 100%;
+}
+
+.d-draft-host:not(:empty) {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
 }
 
 .d-note-error {

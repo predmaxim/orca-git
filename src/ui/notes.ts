@@ -1,7 +1,7 @@
 // Review notes in the Diff tab: the selection and its button, the editor, the threads under their lines and the list of all notes.
-import type { FileDiff, NoteDraft, NoteImage, NoteMessage, NotePlace, NotePoint, NoteResult, NoteSide, NoteVerdict, ReviewNote, SelectionFile } from '../shared/protocol.ts'
+import type { FileDiff, NoteDraft, NoteImage, NoteMessage, NotePoint, NoteResult, NoteSide, NoteVerdict, ReviewNote, SelectionFile } from '../shared/protocol.ts'
 import { t, type MessageKey } from '../shared/i18n.ts'
-import { carriedNotes, lastAnswer, MAX_BODY, MAX_IMAGES, MAX_QUOTE, MAX_REVIEW_SKILLS, noteBlob, noteFileIndex, notesOfFile, placeCandidate, placeTarget, stateOf, unsentOf } from '../shared/notes.ts'
+import { draftCoordinates, lastAnswer, MAX_BODY, MAX_IMAGES, MAX_QUOTE, MAX_REVIEW_SKILLS, noteBlob, noteFileIndex, stateOf, unsentOf } from '../shared/notes.ts'
 import { api, copyText, errorMessage, orca } from './api.ts'
 import type { DiffMode } from './diff.ts'
 import { h, icon, ICONS } from './dom.ts'
@@ -9,13 +9,15 @@ import { fullDate, hhmm, relativeDate, shortHash } from './format.ts'
 import { markRange } from './highlight.ts'
 import { disposeImages, thumbnail, uploadImage } from './images.ts'
 import { mdDom } from './markdown.ts'
-import { showMenu, showPopover, type MenuEntry } from './menu.ts'
-import { active, anchor, continues, coveredRange, marksUnsent, notesText, pickSide, showsVerdict, sideLines, unsent, whereOf } from './notemodel.ts'
+import { closePopups, showMenu, showPopover, type MenuEntry } from './menu.ts'
+import { active, authorOf, anchor, continues, coveredRange, marksUnsent, notesText, pickSide, showsVerdict, sideLines, unsent, whereOf } from './notemodel.ts'
+import { readDrafts, writeDraft, type ReviewDraft as Draft } from './reviewdrafts.ts'
 import { browseDir, skillSuggestions } from './skillmodel.ts'
 
 export interface NotesView {
   /** The header buttons: Notes (N) with the threads not resolved, and Send to an agent (N) while a thread is unsent. */
   buttons: HTMLElement[]
+  openList(): Promise<void>
   /** The rows that follow the row of `line` on `side`: the cards of the notes that end there, and the editor when it is open there. */
   rowsAfter(side: NoteSide, line: number, mode: DiffMode): HTMLElement[]
   /** The cell's HTML with the notes' ranges wrapped in <span class="note-mark">. */
@@ -28,8 +30,8 @@ export interface NotesView {
   reveal(id: string): void
   /** Ctrl+Shift+A: opens the editor on the current selection; false when there is none to note. */
   addFromSelection(): boolean
-  /** When the open editor holds what the user typed or attached: shows it (its file first) with `reason` under it, and true. */
-  hold(reason: string): boolean
+  /** Flushes the draft before changing views. True while storage, a save, or an unfinished upload needs the editor to stay. */
+  hold(reason: string, editorOnly?: boolean): boolean
   /** Opens again the editor a frame before this one left with typed text, in its file, once the notes are loaded; call it once the file is shown. */
   restore(): void
   /** The notes of the diff shown, oldest first. */
@@ -40,15 +42,14 @@ export interface NotesView {
 /** Where a note goes: everything of a draft but its text and images. */
 type Anchor = Omit<NoteDraft, 'body' | 'images'>
 /** `file`: the index of the file it was opened in, which a thread carried there is not tied to by its blob. */
-type Editor = { anchor: Anchor; id?: string; message?: string; start: string; images: NoteImage[]; sending: string[]; el: HTMLElement; area: HTMLTextAreaElement; error: HTMLElement; end: HTMLElement; file: number; draft?: string }
+type Editor = { anchor: Anchor; original: Anchor; branch?: string; detached: boolean; id?: string; message?: string; start: string; images: NoteImage[]; sending: string[]; el: HTMLElement; area: HTMLTextAreaElement; error: HTMLElement; end: HTMLElement; file: number; draft?: string }
 
-/** An editor as the frame's localStorage keeps it, by `key`: Orca makes the Diff tab anew each time it is shown again. */
-type Draft = { key: string; anchor: Anchor; of?: { id: string; message?: string }; text: string; start: string; images: NoteImage[] }
-/** Drafts kept per repository, the newest last: those of files another opening does not show wait for one that does. */
-const MAX_DRAFTS = 10
+const typed = (e: Editor) => e.area.value !== e.start || (e.message === undefined && e.images.length > 0) || e.sending.length > 0
 
-/** Whether the editor holds text or images the user put there: another editor must not drop them. */
-const typed = (e: Editor) => e.area.value.trim() !== e.start || (e.message === undefined && e.images.length > 0) || e.sending.length > 0
+const newDraftKey = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), n => n.toString(16).padStart(2, '0')).join('')
+
+// Serialize index writes across replacement views of the same Diff frame.
+let draftIndexWrite = Promise.resolve()
 
 const VERDICT: Record<NoteVerdict, MessageKey> = { answered: 'noteAnswered', confirmed: 'noteConfirmed', refuted: 'noteRefuted', unclear: 'noteUnclear' }
 
@@ -262,6 +263,11 @@ function pathField(options: {
 }
 
 export function mountNotes(options: {
+  branch: string
+  head: string
+  historical?: boolean
+  source?: string
+  draftHost: HTMLElement
   root: string
   files: SelectionFile[]
   /** Redraws the rows, keeping the scroll position. */
@@ -276,17 +282,12 @@ export function mountNotes(options: {
 }): NotesView {
   const { root, files } = options
   let notes: ReviewNote[] = []
+  let legacy: ReviewNote[] = []
   /** The notes of the diff shown, oldest first. */
   let shown: ReviewNote[] = []
   let container: HTMLElement | null = null
   let diff: FileDiff | null = null
   let file: SelectionFile | null = null
-  /** Where the notes of other versions of `placed` stand on it (`notes.place`), and the count of requests: only the latest one's answer is taken. */
-  let placed: SelectionFile | null = null
-  let places: NotePlace[] = []
-  let placing = 0
-  /** The last places taken per file of the tab: a note's place on a version never changes, so a file shown again has its carried cards at once. */
-  const known = new Map<SelectionFile, NotePlace[]>()
   /**
    * The open editor: a new note at `anchor`, a reply to the thread `id`, or the message `message` of the thread `id`, and
    * the text it started with; its images, and the names of those still being sent. Its element lives on across renders,
@@ -309,7 +310,10 @@ export function mountNotes(options: {
   let pending: string | null = null
   /** restore() came before the first list: it runs when that is applied. */
   let restoring = false
-  const draftsKey = `git-log.drafts.${root}`
+  const draftPlaces = new Map<string, { branch?: string; at?: Anchor; path?: string }>()
+  let draftIndex = ''
+  let held = false
+  const editorOnly = () => options.draftHost.classList.contains('editor-only')
   /** The agent chosen last, first in the menu. */
   let lastAgent = options.agent
 
@@ -332,14 +336,14 @@ export function mountNotes(options: {
   )
   const notices = () => [refused, warning].filter(Boolean)
   const syncCount = () => {
-    const unresolved = active(notes).length
+    const unresolved = active(notes.filter(n => !n.outdated)).length
     count.textContent = String(unresolved)
     // The label and the count read as one name, as the button's text said before it had a count of its own.
     button.ariaLabel = `${t('notesButton')} (${unresolved})`
     const said = notices()
     button.classList.toggle('notes-warn', said.length > 0)
     button.title = said.length ? said.join('\n') : t('notesButtonTip')
-    const open = unsent(notes).length
+    const open = unsent(notes.filter(n => !n.outdated)).length
     sendCount.textContent = String(open)
     sendButton.title = sendButton.ariaLabel = t('notesSend', { count: open })
     sendButton.style.display = open ? '' : 'none'
@@ -349,6 +353,7 @@ export function mountNotes(options: {
   const blobOf = (side: NoteSide) => (file ? noteBlob(file, side) : undefined)
 
   function refresh(): void {
+    if (editorOnly()) return
     syncCount()
     refill?.()
     // The redraw moves the editor's element: the control of it that had the focus (the text, the path field, a thumbnail) gets it back.
@@ -359,8 +364,10 @@ export function mountNotes(options: {
   }
 
   function put(note: ReviewNote): void {
-    notes = notes.some((n) => n.id === note.id) ? notes.map((n) => (n.id === note.id ? note : n)) : [...notes, note]
+    const previous = notes.find(n => n.id === note.id)
+    if (previous) notes = notes.map(n => n === previous ? { ...previous, messages: note.messages, resolvedAt: note.resolvedAt } : n)
     refresh()
+    void load()
   }
 
   /** Shows why a change was refused: on the Notes button, and in the list. */
@@ -372,22 +379,22 @@ export function mountNotes(options: {
 
   async function load(): Promise<void> {
     const mine = ++loads
-    let list: ReviewNote[] | null = null
+    let list: Awaited<ReturnType<typeof api.reviewNotes>> | undefined
     let said = ''
     try {
-      const answer = await api.notes(root)
-      list = answer.notes
-      said = answer.warning ?? ''
+      await updateDraftPlaces().catch(error => { said = errorMessage(error) })
+      if (mine !== loads) return
+      list = await api.reviewNotes(root, options.branch, options.head)
+      said = [said, list.warning].filter(Boolean).join(' ')
     } catch (caught) {
       said = t('notesLoadFailed', { error: errorMessage(caught) })
     }
     // Only the latest answer is shown, and none after dispose.
     if (mine !== loads) return
     if (list) {
-      notes = list
+      notes = list.notes
+      legacy = list.legacy
       applied = true
-      // A new list may have notes of other versions of the file shown; the places shown so far stay until the answer.
-      if (file) place(file)
     }
     warning = said
     refresh()
@@ -398,85 +405,163 @@ export function mountNotes(options: {
     }
     if (applied && restoring) {
       restoring = false
-      restoreDraft()
+      try { restoreDraft() } catch (error) { notify(errorMessage(error)) }
     }
   }
 
-  function readDrafts(): Draft[] {
-    try {
-      const list = JSON.parse(localStorage.getItem(draftsKey) ?? '[]')
-      return Array.isArray(list) ? list.filter((d) => d && typeof d.key === 'string' && typeof d.text === 'string' && typeof d.start === 'string' && d.anchor && Array.isArray(d.images)) : []
-    } catch {
-      return []
+  function indexDrafts(list: Draft[]): Promise<void> {
+    const paths = new Set<string>()
+    for (const d of list) {
+      const place = draftPlaces.get(d.key)
+      if ((d.branch ?? place?.branch) !== options.branch) continue
+      const match = place?.path ?? files.find(f => f.path === d.anchor.path || f.oldPath === d.anchor.path)?.path
+      if (match) paths.add(match)
     }
-  }
-
-  /** Puts `draft` in place of the one kept under its key, or takes that one out (null); the oldest go past MAX_DRAFTS. */
-  function writeDraft(key: string, draft: Draft | null): void {
-    try {
-      const list = [...readDrafts().filter((d) => d.key !== key), ...(draft ? [draft] : [])].slice(-MAX_DRAFTS)
-      if (list.length) localStorage.setItem(draftsKey, JSON.stringify(list))
-      else localStorage.removeItem(draftsKey)
-    } catch {
-      // A full or refused localStorage keeps no draft: the editor itself still holds the text.
+    const imageIds = new Set(list.flatMap(d => d.images.map(i => i.id)))
+    if (editor && typed(editor)) {
+      for (const image of editor.images) imageIds.add(image.id)
+      const activePath = files[editor.file]?.path
+      if (editor.branch === options.branch && activePath) paths.add(activePath)
     }
-  }
-
-  /** Keeps what the editor holds for the next frame; one emptied again is forgotten. */
-  function keepDraft(e: Editor): void {
-    if (!typed(e)) {
-      if (e.draft) writeDraft(e.draft, null)
-      return
-    }
-    e.draft ??= Math.random().toString(36).slice(2)
-    writeDraft(e.draft, { key: e.draft, anchor: e.anchor, ...(e.id ? { of: { id: e.id, ...(e.message ? { message: e.message } : {}) } } : {}), text: e.area.value, start: e.start, images: e.images })
-  }
-
-  /**
-   * Opens again the newest editor a frame before this one kept, in the file of this tab that shows it. A draft whose file
-   * or thread this opening does not show (a list cut short leaves threads out) stays kept.
-   */
-  function restoreDraft(): void {
-    if (editor) return
-    for (const draft of readDrafts().reverse()) {
-      const thread = draft.of && notes.find((n) => n.id === draft.of!.id)
-      if (draft.of && !thread) continue
-      const index = thread ? shownIn(thread) : noteFileIndex(files, draft.anchor, -1)
-      if (index < 0) continue
-      options.show(index, false, () => {
-        if (editor) return
-        // The editor keeps its text again under a key of its own as it opens.
-        writeDraft(draft.key, null)
-        openEditor(draft.anchor, draft.of, draft.text, draft.images, draft.start)
-        if (editor) showEditor(editor)
+    const images = [...imageIds].sort()
+    const marked = [...paths].sort()
+    const index = JSON.stringify([marked, images])
+    if (draftIndex !== index) {
+      draftIndex = index
+      draftIndexWrite = draftIndexWrite.catch(() => {}).then(async () => {
+        try { await api.draftPaths(root, options.branch, marked, images) }
+        catch (error) { if (draftIndex === index) draftIndex = ''; throw error }
       })
-      return
     }
+    return draftIndexWrite
   }
 
-  /**
-   * Shows the file of this tab the note `id` shows in and scrolls to its card; before the first list, once it is applied; a note
-   * that may be carried to the file shown (a row of the panel's Files), once its places there come, or `unplaced`: they did not.
-   */
-  function revealNote(id: string, unplaced = false): void {
-    const note = notes.find((n) => n.id === id)
-    pending = !applied || (!unplaced && note && file && !known.has(file) && placeTarget(note, file) !== undefined) ? id : null
+  async function updateDraftPlaces(): Promise<void> {
+    const mine = loads
+    const list = readDrafts(root)
+    if (list.length) {
+      const placements = await api.placeDrafts(root, options.branch, options.head, list.map(({ anchor, branch }) => ({ anchor, branch })))
+      if (mine !== loads) return
+      const current = readDrafts(root)
+      list.forEach((d, i) => {
+        const now = current.find(other => other.key === d.key)
+        if (!now || now.branch !== d.branch || JSON.stringify(now.anchor) !== JSON.stringify(d.anchor)) return
+        const place = placements[i]
+        draftPlaces.set(d.key, { branch: place?.branch, path: place?.path, at: place?.at && { ...place.at, quote: d.anchor.quote } })
+      })
+    }
+    await indexDrafts(readDrafts(root))
+  }
+
+  function indexActiveDraft(): void {
+    try { void indexDrafts(readDrafts(root)).catch(error => notify(errorMessage(error))) }
+    catch { /* Without the stored IDs, retain the worker's existing index. */ }
+  }
+
+  function storeDraft(key: string, draft: Draft | null): boolean {
+    const list = writeDraft(root, key, draft)
+    if (!list) { indexActiveDraft(); return false }
+    if (!draft) draftPlaces.delete(key)
+    void indexDrafts(list).catch(error => notify(errorMessage(error)))
+    refill?.()
+    return true
+  }
+
+  function keepDraft(e: Editor): boolean {
+    let kept = true
+    if (typed(e)) {
+      const key = e.draft ?? newDraftKey()
+      if (!e.detached) draftPlaces.set(key, { branch: e.branch, at: e.anchor, path: files[e.file]?.path })
+      kept = storeDraft(key, {
+        key, branch: e.branch, anchor: { ...draftCoordinates(e.original), quote: e.original.quote }, of: e.id ? { id: e.id, message: e.message } : undefined,
+        text: e.area.value, start: e.start, images: e.images
+      })
+      if (kept) e.draft = key
+      else if (!e.draft) draftPlaces.delete(key)
+    } else if (e.draft) kept = storeDraft(e.draft, null)
+    if (!kept) e.error.textContent = t('reviewDraftFull')
+    else if (e.error.textContent === t('reviewDraftFull')) e.error.textContent = ''
+    return kept
+  }
+
+  function resumeDraft(d: Draft, automatic = false): boolean {
+    const place = draftPlaces.get(d.key)
+    const owner = d.branch ?? place?.branch
+    const thread = d.of && notes.find(n => n.id === d.of!.id && (!d.of!.message || n.messages.some(m => m.id === d.of!.message)))
+    let index = -1
+    if (owner === options.branch && !options.historical) {
+      if (thread) index = shownIn(thread)
+      else if (!d.of && place?.at) index = files.findIndex(f => f.path === place.path)
+    }
+    // Opening a frame restores the file already selected. Other drafts stay in its list until chosen.
+    const selectedFile = index >= 0 ? files[index] === file : !!file && (file.path === d.anchor.path || file.oldPath === d.anchor.path)
+    if (automatic && (owner !== options.branch || !selectedFile)) return false
+    closeList?.()
+    const detached = index < 0
+    const show = () => openEditor(place?.at ?? d.anchor, d.of, d.text, d.images, d.start, d, detached)
+    if (detached) show()
+    else options.show(index, false, () => { show(); if (editor) showEditor(editor) })
+    return true
+  }
+
+  function restoreDraft(): void {
+    if (editor || options.historical) return
+    try {
+      for (const d of readDrafts(root).reverse()) if (resumeDraft(d, true)) return
+    } catch { notify(t('reviewDraftFull')) }
+  }
+
+  function draftItems(): HTMLElement[] {
+    let list: Draft[]
+    try { list = readDrafts(root) }
+    catch { return [h('p', { class: 'd-note-error' }, t('reviewDraftFull'))] }
+    const visible = list.filter(d => {
+      const owner = d.branch ?? draftPlaces.get(d.key)?.branch
+      return !owner || owner === options.branch
+    })
+    if (!visible.length) return []
+    return [h('h4', null, t('reviewDrafts')), ...visible.reverse().map(d => {
+      const unassigned = !d.branch && !draftPlaces.get(d.key)?.branch
+      return h('div', { class: 'notes-item' },
+        h('button', { class: 'notes-open', title: t('reviewDraftResume'), onclick: () => resumeDraft(d) },
+          h('span', { class: 'notes-where' }, d.anchor.path, unassigned ? label('reviewLegacy') : null),
+          h('span', null, firstLine(d.text)), ...d.images.map(i => h('span', { class: 'muted' }, i.name))),
+        dropTool('reviewDraftDelete', () => {
+          if (editor?.draft === d.key) { closeEditor(); return }
+          if (!storeDraft(d.key, null)) notify(t('reviewDraftFull'))
+          else if (held && editor && !saving && !editor.sending.length && keepDraft(editor)) { held = false; options.closed() }
+        }, false))
+    })]
+  }
+
+  /** Reveal after the current review list and its anchor projections have arrived. */
+  function revealNote(id: string): void {
+    pending = applied ? null : id
     if (pending) return
+    const note = [...notes, ...legacy].find(n => n.id === id)
     const index = note ? shownIn(note) : -1
     if (index >= 0) reveal(index, id)
   }
 
-  /** Drops the threads `ids` the worker no longer has, and the editor open in one of them. */
+  /** Removes deleted threads while preserving any unfinished reply for reanchoring. */
   function forget(ids: string[]): void {
     notes = notes.filter((n) => !ids.includes(n.id))
-    if (editor?.id && ids.includes(editor.id)) drop()
+    legacy = legacy.filter((n) => !ids.includes(n.id))
+    if (editor?.id && ids.includes(editor.id)) {
+      if (!typed(editor)) drop()
+      else {
+        editor.detached = true
+        editor.file = -1
+        showDetached(editor)
+        keepDraft(editor)
+      }
+    }
     refresh()
   }
 
-  /** Deletes the notes `ids`; with `all`, every note of the repository, those a cut list did not show too. */
-  async function remove(ids: string[], all = false): Promise<void> {
+  async function remove(ids: string[]): Promise<void> {
     try {
-      const result = all ? await api.notesDeleteAll(root) : await api.notesDelete(root, ids)
+      const result = await api.notesDelete(root, ids, options.branch, options.head)
       if (!result.ok) return notify(result.reason ?? '')
       forget(ids)
     } catch (caught) {
@@ -498,6 +583,7 @@ export function mountNotes(options: {
 
   /** The note the selection would make; null when it holds nothing of the side it started on. */
   function selected(): Anchor | null {
+    if (options.historical || editorOnly()) return null
     const selection = getSelection()
     const side = container?.dataset.pick
     if (!container?.isConnected || !diff || !file || (side !== 'old' && side !== 'new') || !selection?.rangeCount || selection.isCollapsed) return null
@@ -512,14 +598,21 @@ export function mountNotes(options: {
     const fit = anchor(sideLines(diff.hunks, side), from, to)
     if (!fit) return null
     const path = side === 'new' ? file.path : (file.oldPath ?? file.path)
-    return { path, side, blob, rev, start: fit.start, end: fit.end, quote: fit.quote.slice(0, MAX_QUOTE) }
+    return { path, side, blob, rev, ...(side === 'old' ? { oldTarget: file.newBlob ?? null } : {}), start: fit.start, end: fit.end, quote: fit.quote.slice(0, MAX_QUOTE) }
   }
 
   function add(): boolean {
     const at = selected()
     if (!at) return false
     addButton.remove()
-    openEditor(at)
+    if (editor?.detached) {
+      const e = editor
+      if (e.sending.length || saving) return false
+      const draft: Draft = { key: e.draft ?? newDraftKey(), branch: options.branch, anchor: at, text: e.area.value, start: '', images: e.images }
+      if (!storeDraft(draft.key, draft)) { e.error.textContent = t('reviewDraftFull'); return false }
+      editor = null
+      openEditor(at, undefined, draft.text, draft.images, '', draft)
+    } else openEditor(at)
     return true
   }
 
@@ -527,13 +620,13 @@ export function mountNotes(options: {
    * Opens the editor of a new note at `at`, of a reply to the thread `of.id`, or of its message `of.message` with its
    * `images`. A new note and a reply take images pasted or picked by path; an edit keeps the message's images as they are.
    */
-  function openEditor(at: Anchor, of?: { id: string; message?: string }, text = '', images: NoteImage[] = [], start = text): void {
+  function openEditor(at: Anchor, of?: { id: string; message?: string }, text = '', images: NoteImage[] = [], start = text, draft?: Draft, detached = false): void {
     const open = editor
-    // What the user typed or attached is not dropped for another editor: the open one is shown instead, its file first when it is in another.
-    if (open && typed(open)) {
+    if (open && (saving || open.sending.length || (draft && open.draft === draft.key) || (typed(open) && !keepDraft(open)))) {
       showEditor(open)
       return
     }
+    options.draftHost.replaceChildren()
     const editing = of?.message !== undefined
     const area = h('textarea', {
       class: 'field d-note-input',
@@ -557,8 +650,10 @@ export function mountNotes(options: {
     const error = h('div', { class: 'd-note-error' })
     const strip = h('div', { class: 'd-note-images' })
     const end = h('span', { class: 'd-note-end' })
-    const mine: Editor = { anchor: at, id: of?.id, message: of?.message, start, images, sending: [], el: h('div', { class: 'd-note-edit' }, area, strip, error), area, error, end, file: file ? files.indexOf(file) : -1 }
-    area.addEventListener('input', () => keepDraft(mine))
+    const mine: Editor = { anchor: at, original: draft?.anchor ?? at, branch: draft?.branch ?? (detached ? undefined : options.branch), detached, draft: draft?.key, id: of?.id, message: of?.message, start, images, sending: [], el: h('div', { class: 'd-note-edit' }, area, strip, error), area, error, end, file: file && !detached ? files.indexOf(file) : -1 }
+    area.addEventListener('input', () => {
+      if (keepDraft(mine) && held && !saving && !mine.sending.length) { held = false; options.closed() }
+    })
     const attachButton = tool('imagePlus', 'imageAttach', () => {
       if (field.parentNode) return picker.input.focus()
       error.before(field)
@@ -627,7 +722,7 @@ export function mountNotes(options: {
      * attached while the message is being saved: the save has taken its images already. True when attached.
      */
     const attach = async (name: string, get: () => Promise<{ ok: true; image: NoteImage } | { ok: false; reason: string }>): Promise<boolean> => {
-      if (saving) return false
+      if (saving || editorOnly()) return false
       if (mine.images.length + mine.sending.length >= MAX_IMAGES) {
         error.textContent = t('imageMany')
         return false
@@ -636,10 +731,12 @@ export function mountNotes(options: {
       mine.sending.push(name)
       draw()
       const result = await get().catch((caught: unknown) => ({ ok: false as const, reason: errorMessage(caught) }))
+      if (editor !== mine) return false
       mine.sending.splice(mine.sending.indexOf(name), 1)
       if (!result.ok) error.textContent = result.reason
       else if (!mine.images.some((i) => i.id === result.image.id)) mine.images = [...mine.images, result.image]
       draw()
+      if (held && !mine.sending.length && keepDraft(mine)) { held = false; options.closed() }
       return result.ok
     }
     /** Pasted image files are sent one after another, until one is refused; plain text pasted with them or alone goes in as text. */
@@ -651,20 +748,30 @@ export function mountNotes(options: {
       if (!event.clipboardData?.getData('text/plain')) event.preventDefault()
       for (const file of pasted) if (!(await attach(file.name, () => uploadImage(root, file, file.name)))) break
     }
-    draw()
     editor = mine
+    if (detached) showDetached(mine)
+    draw()
     options.rerender()
     area.focus()
   }
 
+  function showDetached(e: Editor): void {
+    options.draftHost.replaceChildren(h('div', { class: 'd-note' },
+      h('div', { class: 'd-note-head' }, e.original.path, where(e.original)),
+      h('div', { class: 'd-note-wait' }, t('reviewReanchor')), e.el))
+  }
+
   /** Forgets the open editor: an opening of the tab may wait for it. */
   function drop(): void {
-    if (editor?.draft) writeDraft(editor.draft, null)
+    if (editor?.draft && !storeDraft(editor.draft, null)) { editor.error.textContent = t('reviewDraftFull'); return }
+    options.draftHost.replaceChildren()
     editor = null
+    indexActiveDraft()
     options.closed()
   }
 
   function closeEditor(): void {
+    if (saving) return
     drop()
     options.rerender()
   }
@@ -684,7 +791,8 @@ export function mountNotes(options: {
   async function save(): Promise<void> {
     const open = editor
     // An image still being sent would be left out: the save waits for the user to press again.
-    if (!open || saving || open.sending.length) return
+    if (!open || saving || open.sending.length || editorOnly()) return
+    if (open.detached) { open.error.textContent = t('reviewReanchor'); return }
     if (!open.area.value.trim()) {
       // Images alone make no message: say what is missing.
       if (open.images.length) open.error.textContent = t('noteNeedsText')
@@ -694,13 +802,13 @@ export function mountNotes(options: {
     if (open.message && open.area.value.trim() === open.start) return closeEditor()
     saving = true
     open.error.textContent = ''
-    // A frame Orca drops before the answer would bring the draft back, and a second save would make the note twice.
-    if (open.draft) writeDraft(open.draft, null)
+    // Keep the upload references pinned until the worker has stored the note and its attachments.
+    open.area.readOnly = true
     try {
       const body = open.area.value
       const images = open.images.length ? open.images : undefined
       const result = !open.id
-        ? await api.noteAdd(root, { ...open.anchor, body, ...(images ? { images } : {}) })
+        ? await api.noteAdd(root, { ...open.anchor, body, ...(images ? { images } : {}) }, options.branch, options.head)
         : open.message
           ? await api.noteEdit(root, open.id, open.message, body)
           : await api.noteReply(root, open.id, body, images)
@@ -713,9 +821,10 @@ export function mountNotes(options: {
       open.error.textContent = errorMessage(caught)
     } finally {
       saving = false
+      open.area.readOnly = false
     }
     // Not saved: the draft is kept again.
-    if (editor === open) keepDraft(open)
+    if (editor === open && keepDraft(open) && held) { held = false; options.closed() }
   }
 
   /**
@@ -777,7 +886,7 @@ export function mountNotes(options: {
    */
   function card(n: ReviewNote): HTMLElement {
     const resolved = n.resolvedAt !== undefined
-    const mine = editor?.id === n.id ? editor : null
+    const mine = editor && !editor.detached && editor.id === n.id ? editor : null
     // The editor open in a thread keeps it open.
     const open = !resolved || unfolded.has(n.id) || mine !== null
     const fold = () => {
@@ -969,16 +1078,21 @@ export function mountNotes(options: {
     const loading = load()
     const skills = api.skills(root).catch((caught) => ({ error: errorMessage(caught) }))
     await loading
-    const section = skillsSection(await skills)
+    const loadedSkills = await skills
+    if (!button.isConnected || editorOnly()) return
+    const section = skillsSection(loadedSkills)
     const box = h('div', { class: 'notes-list' }, section)
+    const opened = new Set<string>()
+    const group = (key: MessageKey, list: ReviewNote[]) => list.length ? [h('details', {
+      open: opened.has(key), ontoggle: (event: Event) => (event.currentTarget as HTMLDetailsElement).open ? opened.add(key) : opened.delete(key)
+    }, h('summary', null, t(key), ' (', String(list.length), ')'), ...list.map(n => item(n)))] : []
     const fill = () => {
       // The resolved threads last.
       const sorted = [...notes].sort((a, b) => Number(a.resolvedAt !== undefined) - Number(b.resolvedAt !== undefined) || a.path.localeCompare(b.path) || a.start.line - b.start.line)
       const said = notices()
       let confirming = false
-      // Every thread of the repository goes, those a cut list did not show too: the question names no count.
       const clearAll = (event: MouseEvent) => {
-        if (confirming) return void remove(sorted.map((n) => n.id), true)
+        if (confirming) return void remove(sorted.map((n) => n.id))
         confirming = true
         ;(event.currentTarget as HTMLElement).textContent = t('notesClearConfirm')
       }
@@ -994,9 +1108,11 @@ export function mountNotes(options: {
                 h('button', { class: 'tool', onclick: () => void copyText(notesText(sorted)) }, icon('copy'), t('notesCopyAll')),
                 h('button', { class: 'tool', onclick: clearAll }, t('notesClearAll'))
               ),
-              ...sorted.map((n) => item(n))
+              ...sorted.filter(n => !n.outdated).map(n => item(n)),
+              ...group('reviewOutdated', sorted.filter(n => n.outdated))
             ]
-          : [h('div', { class: 'notes-empty muted' }, t('notesEmpty'))])
+          : [h('div', { class: 'notes-empty muted' }, t('notesEmpty'))]),
+        ...group('reviewLegacy', legacy), ...draftItems()
       )
     }
     fill()
@@ -1011,7 +1127,7 @@ export function mountNotes(options: {
   }
 
   /** Whether the note `n` is of the file shown. */
-  const ofFile = (n: ReviewNote) => file !== null && n.path === (n.side === 'new' ? file.path : (file.oldPath ?? file.path))
+  const ofFile = (n: ReviewNote) => n.reviewPath === file?.path
 
   /** The agent kinds Orca offers, plus claude and codex; the last one chosen first. */
   async function agents(): Promise<string[]> {
@@ -1029,7 +1145,7 @@ export function mountNotes(options: {
   }
 
   let sending = false
-  async function send(ids: string[], agent?: string): Promise<void> {
+  async function send(ids: string[], agent?: string, outdated?: boolean): Promise<void> {
     if (sending) return
     sending = true
     if (agent) {
@@ -1038,74 +1154,40 @@ export function mountNotes(options: {
     }
     let reason: string | null = null
     try {
-      const result = await api.notesSend(root, ids, agent)
+      const result = await api.notesSend(root, ids, options.branch, options.head, agent, outdated)
       if (!result.ok) reason = result.reason
     } catch (caught) {
       reason = errorMessage(caught)
     } finally {
       sending = false
     }
-    if (reason !== null) showPopover(sendButton, h('div', { class: 'd-note-error' }, reason))
+    if (reason !== null && button.isConnected && !editorOnly()) showPopover(button, h('div', { class: 'd-note-error' }, reason))
   }
 
-  async function openSend(): Promise<void> {
-    const all = unsent(notes)
+  async function openSend(requested?: ReviewNote, trigger = sendButton): Promise<void> {
+    const all = unsent(requested ? [requested] : notes.filter(n => !n.outdated))
     if (!all.length) return
     // The earlier agent, when its terminal is open and it is free, takes the next messages: no kind to pick.
     const same = await api.notesAgent(root).then((r) => r.agent, () => null)
     const kinds = same ? [] : await agents()
+    if (!trigger.isConnected || editorOnly()) return
     const here = all.filter(ofFile)
     const group = (label: string, list: ReviewNote[]): MenuEntry[] => same
-      ? [{ label: t('notesSendSame', { scope: label, agent: same }), run: () => void send(list.map((n) => n.id)) }]
+      ? [{ label: t('notesSendSame', { scope: label, agent: same }), run: () => void send(list.map((n) => n.id), undefined, !!requested) }]
       : [
           { label, disabled: true, run: () => undefined },
-          ...kinds.map((agent): MenuEntry => ({ label: t('notesNewAgent', { agent }), run: () => void send(list.map((n) => n.id), agent) }))
+          ...kinds.map((agent): MenuEntry => ({ label: t('notesNewAgent', { agent }), run: () => void send(list.map((n) => n.id), agent, !!requested) }))
         ]
-    const rect = sendButton.getBoundingClientRect()
+    const rect = trigger.getBoundingClientRect()
     showMenu(rect.left, rect.bottom + 4, [
       ...group(t('notesSendAll', { count: all.length }), all),
       ...(here.length && here.length < all.length ? ['separator' as const, ...group(t('notesSendFile', { count: here.length }), here)] : [])
-    ], sendButton)
+    ], trigger)
   }
 
-  /** The file of this tab the note shows in, the one shown first; -1: none. */
-  const fileOf = (n: Pick<ReviewNote, 'side' | 'blob' | 'path'>) => noteFileIndex(files, n, file ? files.indexOf(file) : -1)
-
-  /** Whether the note `id` of another version of the file shown was carried to it. */
-  const carriedHere = (id: string) => places.some((p) => p.id === id && 'start' in p)
-  /** The file of this tab a note shows in: the file shown when the note is carried to it, else `fileOf`. */
-  const shownIn = (n: ReviewNote) => (file && carriedHere(n.id) ? files.indexOf(file) : fileOf(n))
-
-  /**
-   * Asks the worker where the notes of other versions of `of` stand on it, when a note may be one (`placeCandidate`); its answer
-   * redraws unless the tab asked again since, for another file or a new list. Until it comes, the places last taken for the file
-   * stay, and so they do when the request fails (the worker logs its own errors): an empty answer would take a carried card away,
-   * with an editor open in it that the tab then keeps waiting for.
-   */
-  function place(of: SelectionFile): void {
-    const mine = ++placing
-    if (of !== placed) places = known.get(of) ?? []
-    placed = of
-    if (!placeCandidate(notes, of)) {
-      places = []
-      return
-    }
-    void api
-      .notesPlace(root, [of])
-      .then((answer) => answer.places[0] ?? [], () => null)
-      .then((next) => {
-        if (mine !== placing) return
-        if (next) {
-          known.set(of, next)
-          // The same places again (a new list that moved none) redraw nothing: a redraw disarms a Delete pressed once.
-          if (JSON.stringify(next) !== JSON.stringify(places)) {
-            places = next
-            refresh()
-          }
-        }
-        // A reveal of a note that may be carried here waited for these places; without them, it goes where the note shows.
-        if (pending) revealNote(pending, !next)
-      })
+  function shownIn(n: ReviewNote): number {
+    if (options.historical) return n.id === options.source ? noteFileIndex(files, n, file ? files.indexOf(file) : -1) : -1
+    return n.outdated ? -1 : files.findIndex(f => f.path === n.reviewPath)
   }
 
   function item(n: ReviewNote): HTMLElement {
@@ -1130,6 +1212,13 @@ export function mountNotes(options: {
         h('span', null, firstLine(n.messages[0]?.body ?? ''))
       ),
       // The list is narrow: its rows say it by the look and the label only.
+      ...((n.outdated || legacy.includes(n)) ? [
+        h('details', null, h('summary', null, t('noteMessages', {count:n.messages.length})), h('pre', null, n.quote),
+          ...n.messages.map(m => h('div', {class:'d-note-msg'}, h('b', null, authorOf(m)), mdDom(m.body, openLink), ...(m.images ?? []).map(i => thumbnail(root,i))))),
+        legacy.includes(n)
+          ? h('button', {class:'tool', onclick: () => void change(n.id, api.noteInclude(root,n.id,options.branch,options.head))}, t('reviewInclude'))
+          : stateOf(n) === 'unsent' ? h('button', {class:'tool', onclick:(event:MouseEvent) => void openSend(n,event.currentTarget as HTMLButtonElement)}, t('reviewSendOne')) : null
+      ] : []),
       dropTool('noteDeleteThread', () => void remove([n.id]), false)
     )
   }
@@ -1154,9 +1243,7 @@ export function mountNotes(options: {
       return found !== undefined
     }
     options.show(index, false, () => {
-      const note = notes.find((n) => n.id === id)
-      // A note of other content (the file has changed since) has no card in this diff, whole file or not, unless it was carried here.
-      if (!scroll() && note && (note.blob === blobOf(note.side) || carriedHere(id))) options.show(index, true, scroll)
+      if (!scroll()) options.show(index, true, scroll)
     })
   }
 
@@ -1185,17 +1272,19 @@ export function mountNotes(options: {
 
   return {
     buttons: [button, sendButton],
+    openList,
     rowsAfter(side, line, mode) {
+      if (editorOnly()) return []
       const rows = shown.filter((n) => n.side === side && n.end.line === line).map((n) => row(side, mode, card(n)))
       const open = editor
       // A new note's editor stands in a card of its own, headed with where it will be.
-      if (open && !open.id && open.anchor.side === side && open.anchor.end.line === line && open.anchor.blob === blobOf(side))
+      if (open && !open.detached && !open.id && files[open.file] === file && open.anchor.side === side && open.anchor.end.line === line && open.anchor.blob === blobOf(side))
         rows.push(row(side, mode, h('div', { class: 'd-note d-note-new' }, h('div', { class: 'd-note-head' }, where(open.anchor)), h('div', { class: 'd-note-foot editing' }, open.el))))
       return rows
     },
     mark(html, side, line, length) {
       // The text a new note's open editor is about stays marked, as a note's is.
-      const draft = editor && !editor.id && editor.anchor.blob === blobOf(side) ? [editor.anchor] : []
+      const draft = editor && !editor.detached && !editor.id && files[editor.file] === file && editor.anchor.blob === blobOf(side) ? [editor.anchor] : []
       for (const n of [...shown, ...draft]) {
         const range = coveredRange(n, side, line, length)
         if (range) html = markRange(html, range[0], range[1], 'note-mark')
@@ -1206,8 +1295,9 @@ export function mountNotes(options: {
       container = lines
       diff = next
       file = nextFile
-      if (nextFile !== placed) place(nextFile)
-      shown = [...notesOfFile(notes, nextFile), ...carriedNotes(notes, places)].sort((a, b) => a.createdAt - b.createdAt)
+      shown = options.historical
+        ? [...notes, ...legacy].filter(n => n.id === options.source && n.blob === noteBlob(nextFile, n.side))
+        : notes.filter(n => !n.outdated && n.reviewPath === nextFile.path)
       // The side a selection starts on: CSS keeps the other side and the cards out of it.
       lines.addEventListener('mousedown', (event) => {
         if (event.button !== 0) return
@@ -1226,19 +1316,34 @@ export function mountNotes(options: {
       if (applied) restoreDraft()
       else restoring = true
     },
-    hold(reason) {
+    hold(reason, leavingReview = false) {
       const open = editor
-      if (!open || !typed(open)) return false
-      // A warning, not a failure: yellow, under the editor's own errors.
+      if (!leavingReview && editorOnly()) {
+        options.draftHost.classList.remove('editor-only')
+        options.draftHost.replaceChildren()
+        if (open?.detached) showDetached(open)
+        options.rerender()
+      }
+      if (!open) return false
+      if (!saving && !open.sending.length && keepDraft(open)) { held = false; return false }
+      held = true
+      if (leavingReview && !editorOnly()) {
+        closePopups()
+        addButton.remove()
+        options.draftHost.classList.add('editor-only')
+        options.draftHost.replaceChildren(h('div', { class: 'd-note' },
+          h('div', { class: 'd-note-head' }, open.original.path, where(open.original)),
+          open.el, h('button', { class: 'btn', onclick: closeEditor }, t('reviewDraftDelete'))))
+      }
       open.el.querySelector('.d-note-wait')?.remove()
-      open.el.append(h('div', { class: 'd-note-wait', role: 'status' }, reason))
+      open.el.append(h('div', { class: 'd-note-wait', role: 'status' }, leavingReview ? t('reviewDraftHeld') : reason))
       showEditor(open)
       return true
     },
     visible: () => shown,
     dispose() {
       loads++
-      placing++
+      closePopups()
       document.removeEventListener('mouseup', onUp)
       document.removeEventListener('selectionchange', onSelection)
       document.removeEventListener('scroll', onScroll, true)

@@ -11,8 +11,11 @@ import type {
   DiffTabState,
   FileChange,
   FileDiff,
+  HeadReview,
+  ReviewPage,
   LogFilter,
   LogPage,
+  NoteAnchor,
   NoteDraft,
   NoteImage,
   NotePlace,
@@ -29,6 +32,7 @@ import type {
   RewriteKind,
   SelectionFile
 } from '../shared/protocol.ts'
+import { draftCoordinates } from '../shared/notes.ts'
 import { fromWire } from '../shared/diffwire.ts'
 
 interface Disposable {
@@ -79,6 +83,22 @@ export const api = {
   details: (root: string, hash: string): Promise<CommitDetails> => call('commit.details', { root, hash }),
   diff: (root: string, hash: string, file: FileChange, wholeFile: boolean): Promise<FileDiff> =>
     call('file.diff', { root, hash, path: file.path, ...(file.oldPath ? { oldPath: file.oldPath } : {}), wholeFile }, LONG).then(fromWire),
+  reviewMode: (root: string, active?: boolean): Promise<{ active: boolean }> => call('review.mode', { root, active }, LONG),
+  reviewSnapshot: async (root: string): Promise<HeadReview> => {
+    const { next, ...snapshot }: ReviewPage = await call('review.snapshot', { root }, LONG)
+    let cursor = next
+    while (cursor) {
+      const page: ReviewPage = await call('review.snapshot', { root, cursor }, LONG)
+      snapshot.hashes.push(...page.hashes)
+      snapshot.files.push(...page.files)
+      cursor = page.next
+    }
+    return snapshot
+  },
+  openReviewDiff: (root: string, file?: SelectionFile, note?: string, branch?: string): Promise<{ ok: boolean; reason?: string }> =>
+    call('review.diffOpen', { root, path: file?.path, from: file?.from, to: file?.to, note, branch }, LONG),
+  refreshReviewDiff: (root: string, snapshot?: HeadReview): Promise<{ ok: boolean; reason?: string }> =>
+    call('review.diffRefresh', { root, head: snapshot?.head, from: snapshot?.from, branch: snapshot?.branch }, LONG),
   selectionFiles: (root: string, hashes: string[]): Promise<SelectionFile[]> => call('selection.files', { root, hashes }, LONG),
   rangeDiff: (root: string, file: SelectionFile, wholeFile: boolean): Promise<FileDiff> =>
     call('range.diff', { root, from: file.from, to: file.to, path: file.path, ...(file.oldPath ? { oldPath: file.oldPath } : {}), wholeFile }, LONG).then(fromWire),
@@ -102,25 +122,42 @@ export const api = {
     call('diff.open', { root, hashes, path: file.path, to: file.to, note }),
   focusDiff: (root: string): Promise<{ ok: boolean; reason?: string }> => call('diff.focus', { root }),
   diffState: (root: string): Promise<DiffTabState | null> => call('diff.state', { root }),
-  diffIndex: (root: string, index: number): Promise<{ ok: boolean }> => call('diff.index', { root, index }),
+  diffIndex: (root: string, index: number, open?: string): Promise<{ ok: boolean }> => call('diff.index', { root, index, open }),
   /** git compares the notes with HEAD for it: in a large repository that takes longer than Orca's default 30 s. */
+  reviewNotes: (root: string, branch: string, head: string): Promise<{ notes: ReviewNote[]; legacy: ReviewNote[]; warning?: string }> => call('notes.review', { root, branch, head }, LONG),
+  noteInclude: (root: string, id: string, branch: string, head: string): Promise<NoteResult> => call('notes.include', { root, id, branch, head }),
+  async placeDrafts(root: string, branch: string, head: string, anchors: { anchor: Omit<NoteAnchor, 'quote'>; branch?: string }[]): Promise<{ branch?: string; at?: Omit<NoteAnchor, 'quote'>; path?: string }[]> {
+    const params = { root, branch, head }
+    const batches: typeof anchors[] = []
+    let batch: typeof anchors = []
+    for (const d of anchors) {
+      const clean = { anchor: draftCoordinates(d.anchor), branch: d.branch }
+      // Leave room for the Orca request envelope. A single validated path fits even in UTF-8.
+      if (batch.length && new TextEncoder().encode(JSON.stringify({ ...params, anchors: [...batch, clean] })).length > 60_000) {
+        batches.push(batch)
+        batch = []
+      }
+      batch.push(clean)
+    }
+    if (batch.length) batches.push(batch)
+    return (await Promise.all(batches.map(anchors => call('drafts.place', { ...params, anchors }, LONG)))).flat()
+  },
+  draftPaths: (root: string, branch: string, paths?: string[], images?: string[]): Promise<string[]> => call('drafts.paths', { root, branch, paths, images }),
   notes: (root: string): Promise<{ notes: ReviewNote[]; warning?: string }> => call('notes.list', { root }, LONG),
   /** Opens the Diff tab on the commit whose own diff shows the note `id`; git searches the history for it. */
   notesOpen: (root: string, id: string): Promise<{ ok: boolean; reason?: string }> => call('notes.open', { root, id }, LONG),
   /** Per file, the notes of other versions of it carried to it and the outdated ones; at most 100 files. git compares blobs for it. */
   notesPlace: (root: string, files: SelectionFile[]): Promise<{ places: NotePlace[][] }> => call('notes.place', { root, files }, LONG),
-  noteAdd: (root: string, draft: NoteDraft): Promise<NoteResult> => call('notes.add', { root, draft }),
+  noteAdd: (root: string, draft: NoteDraft, branch: string, head: string): Promise<NoteResult> => call('notes.add', { root, draft, branch, head }),
   noteReply: (root: string, id: string, body: string, images?: NoteImage[]): Promise<NoteResult> => call('notes.reply', { root, id, body, images }),
   noteEdit: (root: string, id: string, message: string, body: string): Promise<NoteResult> => call('notes.edit', { root, id, message, body }),
   noteResend: (root: string, id: string): Promise<NoteResult> => call('notes.resend', { root, id }),
   noteRemove: (root: string, id: string, message: string): Promise<NoteResult> => call('notes.remove', { root, id, message }),
   noteResolve: (root: string, id: string, resolved: boolean): Promise<NoteResult> => call('notes.resolve', { root, id, resolved }),
-  notesDelete: (root: string, ids: string[]): Promise<{ ok: boolean; reason?: string }> => call('notes.delete', { root, ids }),
-  /** Every thread of the repository, those a cut list did not show too. */
-  notesDeleteAll: (root: string): Promise<{ ok: boolean; reason?: string }> => call('notes.delete', { root, all: true }),
+  notesDelete: (root: string, ids: string[], branch: string, head: string): Promise<{ ok: boolean; reason?: string }> => call('notes.delete', { root, ids, branch, head }),
   notesAgent: (root: string): Promise<{ agent: string | null }> => call('notes.agent', { root }),
-  notesSend: (root: string, ids: string[], agent?: string): Promise<{ ok: true; review: string; to: 'same' | 'new' } | { ok: false; reason: string }> =>
-    call('notes.send', { root, ids, agent }, LONG),
+  notesSend: (root: string, ids: string[], branch: string, head: string, agent?: string, outdated?: boolean): Promise<{ ok: true; review: string; to: 'same' | 'new' } | { ok: false; reason: string }> =>
+    call('notes.send', { root, ids, branch, head, agent, outdated }, LONG),
   skills: (root: string): Promise<{ skills: string[] }> => call('skills.list', { root }),
   skillsSet: (root: string, skills: string[]): Promise<{ ok: true; skills: string[] } | { ok: false; reason: string }> => call('skills.set', { root, skills }),
   skillsBrowse: (root: string, dir: string): Promise<{ dirs: string[]; files: string[] }> => call('skills.browse', { root, dir }),

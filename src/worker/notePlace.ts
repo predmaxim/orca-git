@@ -1,5 +1,5 @@
-import { placeTarget } from '../shared/notes.ts'
-import type { NotePlace, ReviewNote, SelectionFile } from '../shared/protocol.ts'
+import { noteBlob, placeTarget } from '../shared/notes.ts'
+import type { NoteAnchor, NotePlace, ReviewNote, SelectionFile } from '../shared/protocol.ts'
 import { lastLines, type Git } from './git.ts'
 
 const HASH = /^[0-9a-f]{40}$/
@@ -164,4 +164,107 @@ export async function outdatedAtHead(git: Git, notes: ReviewNote[], cache: Map<s
     }
   }
   return outdated
+}
+
+// Only small blobs are kept between projections. A large blob is used for this lookup and released.
+const lineCache = new WeakMap<Git, Map<string, string[]>>()
+
+async function blobLines(git: Git, blob: string): Promise<string[] | null> {
+  let cache = lineCache.get(git)
+  if (!cache) lineCache.set(git, cache = new Map())
+  const saved = cache.get(blob)
+  if (saved) return saved
+  const read = await git.run(['cat-file', 'blob', blob])
+  if (!read.ok) return null
+  const lines = read.stdout.split('\n')
+  if (lines.at(-1) === '') lines.pop()
+  if (read.stdout.length <= 256_000) {
+    if (cache.size >= 16) cache.clear()
+    cache.set(blob, lines)
+  }
+  return lines
+}
+
+/** An insertion or deletion in a repeated run can slide across equal lines without changing either
+ * file. Git picks one such alignment. If another alignment crosses the anchor, its position is ambiguous. */
+async function ambiguousCarry(git: Git, from: string, to: string, hunks: Hunk[], original: {start: number; end: number}, carried: {start: number; end: number}): Promise<boolean> {
+  for (const [old, removed, next, added] of hunks) {
+    if (removed && added) continue
+    const lines = await blobLines(git, added ? to : from)
+    if (!lines) return true
+    const range = added ? carried : original
+    let pos = (added ? next : old) - 1
+    const size = added || removed
+    if (pos >= range.end) {
+      while (pos > 0 && lines[pos - 1] === lines[pos + size - 1]) {
+        if (pos-- === range.end) return true
+      }
+    } else {
+      while (pos + size < lines.length && lines[pos] === lines[pos + size]) {
+        if (++pos + size >= range.start) return true
+      }
+    }
+  }
+  return false
+}
+
+/** Project an original anchor onto the same side of the reviewed diff. An old-side selection
+ * on a removed line ceases to describe that deletion when the new side restores the line. */
+export async function reviewAnchor(git: Git, anchor: NoteAnchor, files: SelectionFile[], cache: Map<string, Hunk[] | null>) {
+  const file = files.find((f) => anchor.side === 'old' ? (f.oldPath ?? f.path) === anchor.path : f.path === anchor.path || f.oldPath === anchor.path)
+  if (!file) return null
+  const target = noteBlob(file, anchor.side)
+  if (!target) return null
+  const hunks = target === anchor.blob ? [] : await blobHunks(git, anchor.blob, target, cache)
+  if (!hunks) return null
+  const originalLines = { start: anchor.start.line, end: anchor.end.line }
+  const lines = carryLines(hunks, originalLines.start, originalLines.end)
+  if (!lines || await ambiguousCarry(git, anchor.blob, target, hunks, originalLines, lines)) return null
+  if (anchor.side === 'old' && (anchor.blob !== target || anchor.oldTarget !== (file.newBlob ?? null))) {
+    // Equal relative spans preserve both the deleted lines and any unchanged context in the selection.
+    const removed = async (old: string, next: string | undefined | null, first: number, last: number) => {
+      if (!next) return [[0, last - first]]
+      const changes = await blobHunks(git, old, next, cache)
+      return changes?.flatMap(([line, count]) => {
+        const from = Math.max(first, line), to = Math.min(last, line + count - 1)
+        return from <= to ? [[from - first, to - first]] : []
+      })
+    }
+    const current = await removed(target, file.newBlob, lines.start, lines.end)
+    if (!current) return null
+    if (anchor.oldTarget === undefined) {
+      // 0.8 did not store the opposing side. Only an intact deletion proves this old-side anchor still applies.
+      if (current.length !== 1 || current[0][0] !== 0 || current[0][1] !== lines.end - lines.start) return null
+    } else {
+      const original = await removed(anchor.blob, anchor.oldTarget, anchor.start.line, anchor.end.line)
+      if (!original || JSON.stringify(current) !== JSON.stringify(original)) return null
+    }
+  }
+  return { reviewPath: file.path, start: { ...anchor.start, line: lines.start }, end: { ...anchor.end, line: lines.end } }
+}
+
+/** A historical revision alone cannot identify a review if several local branches contain it. */
+export async function legacyOwner(git: Git, rev: string): Promise<string | undefined> {
+  if (!hex(rev)) return undefined
+  const refs = await git.run(['for-each-ref', '--format=%(refname)', '--contains', rev, 'refs/heads/'])
+  const names = refs.stdout.trimEnd().split('\n')
+  return refs.ok && names.length === 1 && names[0].startsWith('refs/heads/') ? names[0].slice('refs/heads/'.length) : undefined
+}
+
+export async function reviewThreads(git: Git, all: ReviewNote[], review: { branch: string; files: SelectionFile[]; hashes: string[] }, cache: Map<string, Hunk[] | null>) {
+  const notes: ReviewNote[] = []
+  const legacy: ReviewNote[] = []
+  const owners = new Map<string, string | undefined>()
+  const commits = new Set(review.hashes)
+  for (const note of all) {
+    if (!note.branch) {
+      if (!owners.has(note.rev)) owners.set(note.rev, await legacyOwner(git, note.rev))
+      const owner = owners.get(note.rev)
+      if (owner && owner !== review.branch) continue
+      if (!owner || !commits.has(note.rev)) { legacy.push(note); continue }
+    } else if (note.branch !== review.branch) continue
+    const at = await reviewAnchor(git, note, review.files, cache)
+    notes.push(at ? { ...note, ...at } : { ...note, outdated: true })
+  }
+  return { notes, legacy }
 }

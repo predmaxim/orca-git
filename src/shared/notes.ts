@@ -1,13 +1,19 @@
-import type { NoteMessage, NotePlace, NoteSide, ReviewNote, SelectionFile } from './protocol.ts'
+import type { NoteAnchor, NoteMessage, NotePlace, NoteSide, ReviewNote, SelectionFile } from './protocol.ts'
 
 /** Limits of review notes; the worker enforces them, the frames use them to size inputs. */
 export const MAX_NOTES = 200
+export const MAX_DRAFTS = 10
 export const MAX_MESSAGES = 100
 export const MAX_QUOTE = 2000
 export const MAX_BODY = 4000
 export const MAX_REPLY = 8000
 /** Review skills per repository. */
 export const MAX_REVIEW_SKILLS = 10
+
+/** A 0.8 reply editor could have saved its entire discussion in the anchor. Placement only needs these coordinates. */
+export function draftCoordinates({ path, side, blob, rev, start, end, oldTarget }: Omit<NoteAnchor, 'quote'>): Omit<NoteAnchor, 'quote'> {
+  return { path, side, blob, rev, start, end, ...(oldTarget !== undefined ? { oldTarget } : {}) }
+}
 
 /** The user's messages not sent yet. */
 export function unsentOf(note: ReviewNote): NoteMessage[] {

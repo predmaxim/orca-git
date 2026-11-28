@@ -13,6 +13,13 @@ import { mountOverview, type OverviewMark } from './overview.ts'
 export type DiffMode = 'split' | 'unified'
 
 export interface DiffOptions {
+  review?: boolean
+  branch?: string
+  head?: string
+  historical?: boolean
+  source?: string
+  list?: boolean
+  reason?: string
   root: string
   files: SelectionFile[]
   index: number
@@ -65,14 +72,14 @@ function highlightHunks(hunks: DiffHunk[], language: string | null): Map<DiffLin
 }
 
 /** A cell of code; `sides` are the line's numbers on the sides the cell shows, which notes and selections go by. */
-function code(line: DiffLine | undefined, sides: Partial<Record<NoteSide, number>>, ranges: Map<DiffLine, [number, number]>, html: Map<DiffLine, string>, notes: NotesView): HTMLElement {
+function code(line: DiffLine | undefined, sides: Partial<Record<NoteSide, number>>, ranges: Map<DiffLine, [number, number]>, html: Map<DiffLine, string>, notes: NotesView | null): HTMLElement {
   if (!line) return h('div', { class: 'd-code d-empty' })
   const range = ranges.get(line)
   let marked = html.get(line) ?? ''
   if (range && range[0] !== range[1]) marked = markRange(marked, range[0], range[1], 'word')
   for (const side of ['old', 'new'] as const) {
     const n = sides[side]
-    if (n !== undefined) marked = notes.mark(marked, side, n, line.text.length)
+    if (n !== undefined && notes) marked = notes.mark(marked, side, n, line.text.length)
   }
   const el = h('div', { class: `d-code ${line.kind === '+' ? 'add' : line.kind === '-' ? 'del' : ''}`, 'data-old': sides.old, 'data-new': sides.new })
   el.innerHTML = marked || '\u200b'
@@ -89,7 +96,7 @@ const lineSpan = (first: number, last: number) => (first === last ? `${first}` :
 const blockTitle = { added: 'overviewAdded', deleted: 'overviewDeleted', modified: 'overviewModified' } as const
 
 /** The single place that turns hunks into rows; the rows of notes follow the lines they end on. */
-function renderLines(diff: FileDiff, mode: DiffMode, notes: NotesView): { rows: HTMLElement[]; blocks: { first: HTMLElement; last: HTMLElement; kind: ChangeKind; title: string }[] } {
+function renderLines(diff: FileDiff, mode: DiffMode, notes: NotesView | null): { rows: HTMLElement[]; blocks: { first: HTMLElement; last: HTMLElement; kind: ChangeKind; title: string }[] } {
   const ranges = wordRanges(diff.hunks)
   const html = highlightHunks(diff.hunks, languageFor(diff.path))
   const rows: HTMLElement[] = []
@@ -98,7 +105,7 @@ function renderLines(diff: FileDiff, mode: DiffMode, notes: NotesView): { rows: 
   // A note row belongs to the block of the line above it, so F7 does not stop at it.
   const after = (side: NoteSide, line: number | undefined) => {
     if (line === undefined) return
-    for (const row of notes.rowsAfter(side, line, mode)) {
+    for (const row of notes?.rowsAfter(side, line, mode) ?? []) {
       rows.push(row)
       const { add, del } = changed[changed.length - 1]
       changed.push({ add, del })
@@ -150,7 +157,7 @@ export function showDiffPlaceholder(container: HTMLElement): void {
 }
 
 /** Shows `files[index]` in the container and loads the notes; Alt+↑/↓ moves between files, F7 between changes, Ctrl+Shift+A notes the selection. */
-export function mountDiff(container: HTMLElement, options: DiffOptions): { notes: NotesView; dispose(): void } {
+export function mountDiff(container: HTMLElement, options: DiffOptions): { notes: NotesView | null; dispose(): void } {
   const { root, files, onPrefs, onIndex, onNoteAgent } = options
   let index = Math.max(0, Math.min(options.index, files.length - 1))
   let mode = options.mode
@@ -169,7 +176,9 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
   const body = h('div', { class: 'diff-body', tabindex: '-1' })
   // Next to the body, not in it: render() replaces what the body holds.
   const overview = mountOverview(body)
-  const notes = mountNotes({
+  const draftHost = h('div', { class: 'd-draft-host' })
+  const notes = options.review && options.branch && options.head ? mountNotes({
+    branch: options.branch, head: options.head, historical: options.historical, source: options.source, draftHost,
     root,
     files,
     agent: options.noteAgent,
@@ -196,7 +205,7 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
           if (shown) then()
         })
     }
-  })
+  }) : null
   const arrow = (name: 'left' | 'right', tip: string, run: () => void) => h('button', { class: 'tool', title: tip, 'aria-label': tip, onclick: run }, icon(name))
   const prevFile = arrow('left', t('diffPrevFile'), () => go(index - 1))
   const nextFile = arrow('right', t('diffNextFile'), () => go(index + 1))
@@ -222,15 +231,19 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
       h('div', { class: 'seg' }, splitButton, unifiedButton),
       wholeButton,
       // The review's own group, last: what the view shows first, then what to do with the notes.
-      h('span', { class: 'sep' }),
-      ...notes.buttons
+      ...(notes ? [h('span', { class: 'sep' }), ...notes.buttons] : [])
     ),
     info,
+    draftHost,
     h('div', { class: 'diff-main' }, body, overview.el)
   )
 
   function syncHeader(): void {
+    splitButton.classList.toggle('on', mode === 'split')
+    unifiedButton.classList.toggle('on', mode === 'unified')
+    wholeButton.classList.toggle('on', wholeFile)
     const file = files[index]
+    if (!file) return
     const letter = file.status[0] ?? 'M'
     const path = file.oldPath && file.oldPath !== file.path ? `${file.oldPath} → ${file.path}` : file.path
     title.replaceChildren(
@@ -242,9 +255,6 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
     counter.textContent = t('diffFileCounter', { index: index + 1, count: files.length })
     prevFile.disabled = index === 0
     nextFile.disabled = index === files.length - 1
-    splitButton.classList.toggle('on', mode === 'split')
-    unifiedButton.classList.toggle('on', mode === 'unified')
-    wholeButton.classList.toggle('on', wholeFile)
   }
 
   function render(): void {
@@ -252,7 +262,7 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
     const digits = String(Math.max(0, ...diff.hunks.map((x) => Math.max(x.oldStart, x.newStart) + x.lines.length))).length
     const lines = h('div', { class: `diff-lines ${mode}`, style: `--num-w: ${digits + 2}ch` })
     // Also for a file without rows: the notes go by the file shown (the This file group of the send menu).
-    notes.attach(lines, diff, files[index], mode)
+    notes?.attach(lines, diff, files[index], mode)
     const note = (text: string) => h('div', { class: 'diff-note muted' }, text)
     if (diff.binary) {
       body.replaceChildren(note(t('diffBinary')))
@@ -276,7 +286,7 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
   /** The marks of the notes shown, from the row of their first line to the row of their last; a note without its rows here has none. */
   function noteMarks(lines: HTMLElement): OverviewMark[] {
     const row = (side: NoteSide, line: number) => lines.querySelector(`.d-code[data-${side}="${line}"]`)?.closest<HTMLElement>('.d-row')
-    return notes.visible().flatMap((n): OverviewMark[] => {
+    return (notes?.visible() ?? []).flatMap((n): OverviewMark[] => {
       const from = row(n.side, n.start.line)
       const to = row(n.side, n.end.line)
       const text = (n.messages[0]?.body ?? '').split('\n', 1)[0]
@@ -295,6 +305,12 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
 
   /** Loads and shows the current file; true when it is shown, not overtaken by another load or failed. */
   async function load(): Promise<boolean> {
+    if (!files[index]) {
+      syncHeader()
+      body.replaceChildren(h('div', { class: 'diff-note muted' }, options.reason ?? t('diffSelectFile')))
+      prevFile.disabled = nextFile.disabled = true
+      return true
+    }
     const mine = clear()
     const top = restore
     restore = undefined
@@ -334,7 +350,7 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
 
   /** The key held over files came up, or the frame lost the keyboard before it did. */
   function settle(): void {
-    if (!behind) return
+    if (!behind || draftHost.classList.contains('editor-only')) return
     behind = false
     onIndex(index)
     void load()
@@ -367,7 +383,7 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
   function onKey(event: KeyboardEvent): void {
     const target = event.target as HTMLElement | null
     // A menu or popover (.layer), a dialog (.overlay) or the busy spinner owns the keys, as in the panel.
-    if (document.querySelector('.busy, .overlay, .layer')) return
+    if (draftHost.classList.contains('editor-only') || document.querySelector('.busy, .overlay, .layer')) return
     // Leave typing and open dialogs or menus alone; the file tree and commit list still get the shortcuts.
     if (event.defaultPrevented || target?.closest?.('input, textarea, select, [contenteditable], .overlay, .menu') || target?.isContentEditable) return
     const plain = !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
@@ -375,7 +391,7 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
     else if ((event.altKey && event.key === 'ArrowDown') || (plain && event.key === 'ArrowRight')) go(index + 1, event.repeat)
     else if (event.key === 'F7') jump(event.shiftKey ? -1 : 1)
     else if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.code === 'KeyA') {
-      if (!notes.addFromSelection()) return
+      if (!notes?.addFromSelection()) return
     } else {
       const key = findKey(event, ['diff'])?.id
       if (key === 'layout') setMode(mode === 'split' ? 'unified' : 'split')
@@ -391,13 +407,14 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
   container.replaceChildren(view)
   body.addEventListener('scroll', () => diff && options.onScroll(body.scrollTop, index, wholeFile), { passive: true })
   const shown = load()
-  void notes.load()
+  if (options.list) void notes?.openList()
+  else void notes?.load()
   // Once the file is shown, reveal finds it loaded and does not load it again; the notes view waits for its list itself.
   const id = options.reveal
   void shown.then((ok) => {
     if (!ok) return
-    if (id) notes.reveal(id)
-    else notes.restore()
+    if (id) notes?.reveal(id)
+    else if (!options.list && !options.historical) notes?.restore()
   })
   return {
     notes,
@@ -406,7 +423,7 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
       document.removeEventListener('keydown', onKey)
       document.removeEventListener('keyup', settle)
       removeEventListener('blur', settle)
-      notes.dispose()
+      notes?.dispose()
       overview.dispose()
     }
   }

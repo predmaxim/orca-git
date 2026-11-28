@@ -77,13 +77,14 @@ async function show(): Promise<void> {
   if (mine !== token) return
   // The same opening read again (a new tab reads when it starts and on diff.show): the view stays, so its scroll to the note still comes.
   if (view && state && state.open === shownOpen) {
+    if (waiting) view.notes?.hold(t('diffOpenWaits'), false)
     waiting = false
     return
   }
   // What the user typed is not dropped for another opening (a click in Files or on a note of another commit): the view stays and says why.
   // Waiting first: hold() may step the view to the editor's file, and that step must not reach the worker.
-  waiting = view !== null && state !== null
-  if (waiting && view!.notes.hold(t('diffOpenWaits'))) return
+  waiting = view !== null
+  if (waiting && view!.notes?.hold(t('diffOpenWaits'), !state?.review)) return
   waiting = false
   view?.dispose()
   view = null
@@ -100,6 +101,7 @@ async function show(): Promise<void> {
     const scroll = !reveal && left?.open === state.open && left.index === state.index && left.whole === wholeFile && typeof left.top === 'number' ? left.top : undefined
     view = mountDiff(app, {
       root: state.root,
+      review: state.review, branch: state.branch, head: state.head, historical: state.historical, source: state.reveal, list: state.list, reason: state.reason,
       files: state.files,
       index: state.index,
       mode: prefs.diffMode ?? (innerWidth < 1100 ? 'unified' : 'split'),
@@ -116,7 +118,7 @@ async function show(): Promise<void> {
       },
       // The worker keeps the index (a recreated tab opens on this file) and tells the sidebar; not while a newer opening waits, whose files the worker holds.
       onIndex: (index) => {
-        if (!waiting) void api.diffIndex(state.root, index).catch(() => undefined)
+        if (!waiting) void api.diffIndex(state.root, index, state.open).catch(() => undefined)
       },
       onEditorClosed: () => {
         if (waiting) void show()
@@ -145,6 +147,7 @@ async function start(): Promise<void> {
   } catch {
     root = null
   }
+  if (root) void api.watch(root).catch(() => undefined)
   await show()
 }
 
@@ -153,7 +156,7 @@ orca.plugin.on('diff.show', (payload: { root: string }) => {
 })
 
 orca.plugin.on('notes.changed', (payload: { root: string }) => {
-  if (root && payload.root === root) void view?.notes.load()
+  if (root && payload.root === root) void view?.notes?.load()
 })
 
 void start()

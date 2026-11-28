@@ -1,9 +1,8 @@
-import type { ActionRequest, ActionResult, BackupDelete, BackupRequest, BranchAction, BranchActionResult, BranchRef, CommitDetails, CommitRow, LogFilter, NotePlace, PushPlan, PushRequest, RefsResult, RepoInfo, RepoResult, ResetCheck, ReviewNote, RewriteKind, SelectionFile, WorkspaceChoice } from '../shared/protocol.ts'
+import type { ActionRequest, ActionResult, BackupDelete, BackupRequest, BranchAction, BranchActionResult, BranchRef, CommitDetails, CommitRow, LogFilter, HeadReview, PushPlan, PushRequest, RefsResult, RepoInfo, RepoResult, ResetCheck, ReviewNote, RewriteKind, SelectionFile, WorkspaceChoice } from '../shared/protocol.ts'
 import { api, copyText, errorMessage, orca, timedOut } from './api.ts'
 import { backupBlock, suggestBackupName, type BackupBlock } from './backup.ts'
 import { lateResults } from './late.ts'
 import { buildFileTree, orderedFiles, type FileNode } from '../shared/filetree.ts'
-import { notesUnder, PLACE_FILES, placeCandidate } from '../shared/notes.ts'
 import { dirPaths, renderFileTree } from './filetree.ts'
 import { renderBranches } from './branches.ts'
 import { renderCommitList, renderPlaceholder } from './details.ts'
@@ -52,6 +51,14 @@ const savePrefs = () => localStorage.setItem(PREFS_KEY, JSON.stringify(prefs))
 // ---------- State ----------
 
 let repo: RepoInfo | null = null
+let reviewing = false
+let modeBusy = false
+let reviewBranch: string | undefined
+let snapshot: HeadReview | null = null
+let reviewHashes = new Set<string>()
+let reviewDrafts = new Set<string>()
+let reviewSections = normalizeSections(null)
+const activeSections = () => reviewing ? reviewSections : prefs.sections
 let refs: RefsResult | null = null
 let rows: CommitRow[] = []
 let graph: GraphRow[] = []
@@ -83,6 +90,7 @@ const searchInput = h('input', { placeholder: t('searchPlaceholder'), spellcheck
 const regexToggle = h('button', { class: `toggle${prefs.regex ? ' on' : ''}`, title: withKey(t('regexTip'), 'regex') }, '.*')
 const caseToggle = h('button', { class: `toggle${prefs.matchCase ? ' on' : ''}`, title: withKey(t('matchCaseTip'), 'matchCase') }, 'Cc')
 const refreshButton = h('button', { class: 'tool', title: withKey(t('refresh'), 'refresh'), 'aria-label': t('refresh') }, icon('refresh'))
+const reviewButton = h('button', { class: 'tool review-toggle', title: t('reviewModeButton'), 'aria-label': t('reviewModeButton'), 'aria-pressed': 'false' }, t('reviewModeButton'))
 const fetchButton = h('button', { class: 'tool', title: withKey(t('fetch'), 'fetch'), 'aria-label': t('fetch') }, icon('down'))
 const pushButton = h('button', { class: 'tool', title: withKey(t('push'), 'push'), 'aria-label': t('push') }, icon('up'))
 
@@ -98,7 +106,7 @@ const filterBar = createFilterBar({
 })
 
 const headState = h('div', { class: 'head-state' })
-const toolbar = h('div', { class: 'toolbar' }, headState, refreshButton, fetchButton, pushButton)
+const toolbar = h('div', { class: 'toolbar' }, headState, refreshButton, reviewButton, fetchButton, pushButton)
 // The search takes the full width of the commits; the filters get their own row under it.
 const searchRow = h('div', { class: 'search-row' }, h('label', { class: 'search' }, icon('search'), searchInput, regexToggle, caseToggle))
 const filterRow = h('div', { class: 'toolbar filters' }, ...filterBar.elements)
@@ -134,7 +142,15 @@ column.section('branches').body.append(treeSearch, tree)
 column.section('commits').body.append(searchRow, filterRow, logPane)
 const filesSection = column.section('files')
 const filesPane = filesSection.body
+const discussionsButton = h('button', {
+  class: 'tool', title: t('reviewPanelNotes'), 'aria-label': t('reviewPanelNotes'), hidden: true,
+  onclick: () => {
+    const root = repo?.root
+    if (root && reviewing) void openTab(() => api.openReviewDiff(root, undefined, undefined, snapshot?.branch))
+  }
+}, icon('note'))
 filesSection.header.append(
+  discussionsButton,
   h('button', { class: 'tool', title: withKey(t('expandAll'), 'folders'), 'aria-label': t('expandAll'), onclick: () => setAllFolders(true) }, icon('expandAll')),
   h('button', { class: 'tool', title: withKey(t('collapseAll'), 'folders'), 'aria-label': t('collapseAll'), onclick: () => setAllFolders(false) }, icon('collapseAll'))
 )
@@ -144,7 +160,7 @@ const detailsPane = column.section('details').body
 app.append(toolbar, banner, column.element)
 
 function onSections(): void {
-  savePrefs()
+  if (!reviewing) savePrefs()
   if (detailsStale) updateDetails()
 }
 
@@ -399,11 +415,11 @@ function rowElement(index: number): HTMLElement {
   return h(
     'div',
     {
-      class: `row ${narrow ? 'two' : 'columns'}${selected.has(commit.hash) ? ' selected' : ''}${dim ? ' dim' : ''}${isHead ? ' head' : ''}${index === Math.max(cursor, 0) ? ' cursor' : ''}`,
+      class: `row ${narrow ? 'two' : 'columns'}${(reviewing ? reviewHashes : selected).has(commit.hash) ? ' selected' : ''}${dim ? ' dim' : ''}${isHead ? ' head' : ''}${index === Math.max(cursor, 0) ? ' cursor' : ''}`,
       style: `top:${rowTop(index)}px`,
       dataset: { index: String(index) },
       role: 'row',
-      'aria-selected': String(selected.has(commit.hash))
+      'aria-selected': String((reviewing ? reviewHashes : selected).has(commit.hash))
     },
     subject,
     ...(narrow ? [] : [h(
@@ -475,14 +491,19 @@ viewport.addEventListener('scroll', renderRows, { passive: true })
 function rememberView(): void {
   if (!repo) return
   const hashes = pendingView?.hashes ?? selectedHashes()
+  const scroller = filesPane.querySelector('.ft')
+  // A toggle or workspace switch can arrive before the debounced search reached the log.
+  const text = searchInput.value.trim()
   writeView(repo.root, {
-    filter,
+    filter: { ...filter, text: text || undefined },
     hashes,
     anchor: pendingView ? pendingView.anchor : rows[anchor]?.hash ?? null,
     cursor: pendingView ? pendingView.cursor : rows[cursor]?.hash ?? null,
     depth: pendingView?.depth ?? hashes.reduce((n, hash) => Math.max(n, (indexByHash.get(hash) ?? -1) + 1), 0),
-    file: currentFile
-  })
+    file: currentFile,
+    scroll: scroller?.scrollTop ?? pendingView?.scroll ?? 0,
+    closedFolders: scroller ? dirPaths(fileTree).filter((path) => !openFolders.has(path)) : pendingView?.closedFolders
+  }, reviewBranch)
 }
 
 async function reloadLog(keepCount = false): Promise<void> {
@@ -573,7 +594,7 @@ async function reloadLog(keepCount = false): Promise<void> {
       cursor = indexByHash.get(restore.cursor ?? '') ?? indexByHash.get(first) ?? -1
       anchor = indexByHash.get(restore.anchor ?? '') ?? cursor
       if (cursor >= 0) ensureVisible(cursor)
-      updateFiles(true)
+      if (!reviewing) updateFiles(true, restore)
       rememberView()
     }
     renderRows()
@@ -586,7 +607,7 @@ async function reloadLog(keepCount = false): Promise<void> {
   anchor = anchorHash !== undefined ? (indexByHash.get(anchorHash) ?? cursor) : anchor >= rows.length ? cursor : anchor
   renderRows()
   if (selected.size !== before) {
-    updateFiles()
+    if (!reviewing) updateFiles()
     if (!loadError) rememberView()
   }
   updateDetails()
@@ -705,11 +726,17 @@ async function refreshAll(): Promise<void> {
     repo = { ...result.repo, workspaceId: repo.workspaceId }
     if (repo.operation) showOperationBanner()
     else if (wasOperation) hideBanner()
+    if (reviewing && reviewBranch !== (repo.head.branch ?? 'HEAD')) {
+      rememberView()
+      setRepo(repo, true)
+      return filterReload
+    }
     // Branches first: one gone from the branch filter leaves it (pruneFilter, which reloads for what is left), then the log.
     // A jump waits for both, so it lands on the refreshed rows.
     const before = filter
     const reload = loadRefs().then(() => (filter === before && repo?.root === root ? reloadLog(true) : filterReload))
     filterReload = reload
+    if (reviewing) await loadReviewFiles()
     await reload
   })().finally(() => (refreshing = null))
   return refreshing
@@ -721,7 +748,7 @@ const scheduleRefresh = (delay = 200) => {
   changeTimer = setTimeout(() => void refreshAll(), delay)
 }
 
-function setRepo(next: RepoInfo, requestedCommit = false): void {
+function setRepo(next: RepoInfo, reset = false, requestedCommit = false): void {
   const same = repo?.root === next.root
   if (!same) {
     ++revealGen
@@ -729,21 +756,38 @@ function setRepo(next: RepoInfo, requestedCommit = false): void {
   }
   repo = next
   loadError = null
-  if (!same || requestedCommit) {
+  if (!same || reset) {
     // The old repository's branches would lend the new HEAD their upstream counts until loadRefs answers.
     refs = null
     selected.clear()
     detailsKey = ''
     detailsCache.clear()
     anchor = cursor = -1
-    updateFiles()
+    ++filesToken
+    ++notesToken
+    snapshot = null
+    reviewFileRestore = undefined
+    reviewHashes.clear()
+    reviewDrafts.clear()
     repoNotes = []
-    loadNotes(next.root)
+    reviewBranch = reviewing ? next.head.branch ?? 'HEAD' : undefined
+    // Clear the previous tree before restoring the new root or mode.
+    selectionFiles = []
+    fileTree = []
+    currentFile = null
+    renderFilesNote(t(reviewing ? 'diffLoading' : 'filesPlaceholder'))
+    filesSection.setSummary('')
     // Workflow explicitly opens a commit on HEAD or any branch, independent of a saved search.
-    pendingView = requestedCommit ? null : readView(next.root)
+    pendingView = requestedCommit ? null : readView(next.root, reviewBranch)
     filter = pendingView ? { ...pendingView.filter } : { branches: ['HEAD'] }
-    if (prefs.regex) filter.regex = true
-    if (prefs.matchCase) filter.matchCase = true
+    for (const key of ['regex', 'matchCase'] as const) {
+      if (!reviewing || !pendingView) {
+        if (prefs[key]) filter[key] = true
+        else delete filter[key]
+      }
+    }
+    regexToggle.classList.toggle('on', Boolean(filter.regex))
+    caseToggle.classList.toggle('on', Boolean(filter.matchCase))
     clearTimeout(searchTimer)
     searchInput.value = filter.text ?? ''
     treeSearch.value = ''
@@ -758,7 +802,8 @@ function setRepo(next: RepoInfo, requestedCommit = false): void {
   }
   if (next.operation) showOperationBanner()
   void loadRefs()
-  filterReload = reloadLog(same && !requestedCommit)
+  filterReload = reloadLog(same && !reset)
+  if (reviewing && (!same || reset)) filesLoad = loadReviewFiles(pendingView ?? undefined)
 }
 
 /** Counts start() calls: a quick second switch can be answered before the first. */
@@ -771,7 +816,11 @@ async function start(): Promise<void> {
     if (mine !== startGen) return
     if (reveal) {
       choices = []
-      setRepo(reveal.repo, true)
+      await api.reviewMode(reveal.repo.root, false)
+      if (mine !== startGen) return
+      if (reviewing) rememberView()
+      setModeLayout(false)
+      setRepo(reveal.repo, true, true)
       return void revealCommit(reveal.hash)
     }
     let result: RepoResult = await api.resolve()
@@ -781,8 +830,14 @@ async function start(): Promise<void> {
     }
     if (mine !== startGen) return
     choices = !result.ok ? (result.choices ?? []) : []
-    if (result.ok) setRepo(result.repo)
-    else leaveRepo(result.reason)
+    if (result.ok) {
+      const mode = await api.reviewMode(result.repo.root)
+      if (mine !== startGen) return
+      const reset = reviewing !== mode.active || (reviewing && reviewBranch !== (result.repo.head.branch ?? 'HEAD'))
+      if (repo?.root !== result.repo.root || reset) rememberView()
+      setModeLayout(mode.active)
+      setRepo(result.repo, reset)
+    } else leaveRepo(result.reason)
   } catch (error) {
     if (mine !== startGen) return
     choices = []
@@ -794,6 +849,9 @@ async function start(): Promise<void> {
 function leaveRepo(reason: string): void {
   ++revealGen
   leaveOperation()
+  setModeLayout(false)
+  reviewBranch = undefined
+  snapshot = null
   repo = null
   pendingView = null
   rows = []
@@ -849,10 +907,13 @@ searchInput.addEventListener('keydown', (event) => {
   }
 })
 const toggleOption = (button: HTMLElement, key: 'regex' | 'matchCase') => {
-  prefs[key] = !prefs[key]
-  button.classList.toggle('on', prefs[key])
-  savePrefs()
-  applyFilter({ [key]: prefs[key] || undefined })
+  const enabled = !filter[key]
+  if (!reviewing) {
+    prefs[key] = enabled
+    savePrefs()
+  }
+  button.classList.toggle('on', enabled)
+  applyFilter({ [key]: enabled || undefined })
 }
 regexToggle.addEventListener('click', () => toggleOption(regexToggle, 'regex'))
 caseToggle.addEventListener('click', () => toggleOption(caseToggle, 'matchCase'))
@@ -866,6 +927,7 @@ let revealed: string | null = null
 
 /** Left of Refresh: the current branch (or the detached commit), how far it is from its upstream, and an operation left in progress. */
 function renderHead(): void {
+  reviewButton.disabled = !repo || modeBusy
   const head = repo && !loadError ? repo.head : null
   if (!repo || !head?.hash) {
     headState.replaceChildren()
@@ -904,7 +966,7 @@ function renderTree(): void {
       },
       select: (hash) => void jumpTo(hash),
       revealed,
-      filterTo: (full) => applyFilter({ branches: filter.branches?.length === 1 && filter.branches[0] === full ? [] : [full] }),
+      filterTo: (full) => !reviewing && applyFilter({ branches: filter.branches?.length === 1 && filter.branches[0] === full ? [] : [full] }),
       menu: (event, ref) => branchMenu(event, ref)
     },
     treeSearch.value
@@ -923,7 +985,7 @@ tree.addEventListener('mousedown', () => (revealed = null))
 /** Opens the branches section and the folders down to `full`, highlights it and scrolls to it. */
 function reveal(full: string): void {
   // The header's own click handler opens the section and saves the layout.
-  if (prefs.sections.collapsed.branches) column.section('branches').header.click()
+  if (activeSections().collapsed.branches) column.section('branches').header.click()
   const parts = full.split('/').slice(2, -1)
   const ids = full.startsWith('refs/tags/') ? ['tags'] : ['local', ...parts.map((_, i) => `local:${parts.slice(0, i + 1).join('/')}`)]
   for (const id of ids) collapsed.delete(id)
@@ -944,7 +1006,7 @@ function branchMenu(event: MouseEvent, ref: MenuRef): void {
 
 /** The branch menu's items, for a right-click and for the branch letters. */
 function branchEntries(ref: MenuRef): MenuEntry[] | null {
-  if (!repo) return null
+  if (!repo || reviewing) return null
   const scope = scopeOf(repo)
   const current = ref.kind === 'local' && ref.name === repo.head.branch
   const localName = ref.kind === 'remote' ? ref.name.slice(ref.name.indexOf('/') + 1) : ref.name
@@ -1098,6 +1160,7 @@ viewport.addEventListener('mousedown', (event) => {
     return
   }
   if (event.button !== 0) return
+  if (reviewing) return selectOnly(index)
   if (event.shiftKey) selectRange(index, event.ctrlKey || event.metaKey)
   else if (event.ctrlKey || event.metaKey) {
     if (selected.has(hash)) selected.delete(hash)
@@ -1122,7 +1185,7 @@ viewport.addEventListener('keydown', (event) => {
   }
   const move = (to: number) => {
     to = clamp(to, 0, rows.length - 1)
-    if (event.shiftKey) selectRange(to, mod)
+    if (event.shiftKey && !reviewing) selectRange(to, mod)
     else selectOnly(to)
   }
   switch (event.key) {
@@ -1147,6 +1210,7 @@ viewport.addEventListener('keydown', (event) => {
     case 'a':
     case 'A':
       if (!mod) return
+      if (reviewing) break
       rows.forEach((r) => selected.add(r.hash))
       anchor = 0
       cursor = rows.length - 1
@@ -1154,7 +1218,7 @@ viewport.addEventListener('keydown', (event) => {
       break
     case 'c':
     case 'C':
-      if (!mod || !selected.size) return
+      if (!mod || !(reviewing ? reviewHashes.size : selected.size)) return
       copyHashes()
       break
     case 'Escape':
@@ -1169,7 +1233,7 @@ viewport.addEventListener('keydown', (event) => {
 })
 
 function copyHashes(): void {
-  const hashes = selectedHashes()
+  const hashes = reviewing ? [...reviewHashes] : selectedHashes()
   if (copyText(hashes.join(' '))) showBanner(hashes.length === 1 ? t('copiedHash', { hash: shortHash(hashes[0]) }) : t('copiedHashes', { count: hashes.length }), 'success')
 }
 
@@ -1194,66 +1258,140 @@ function drawFiles(): void {
   renderFileTree(filesPane, fileTree, {
     expanded: openFolders,
     current: currentFile,
+    review: reviewing,
     open: (file) => openFile(selectionFiles.indexOf(file)),
-    onToggle: drawFiles,
-    notes: (file) => notesUnder(repoNotes, file, notePlaces.get(file) ?? []),
-    openNote: (file, note) => (note.outdated ? openNoteCommit(note.id) : openFile(selectionFiles.indexOf(file), note.id))
+    onToggle: () => { drawFiles(); rememberView() },
+    drafts: (file) => reviewDrafts.has(file.path),
+    notes: (file) => reviewing ? repoNotes.filter((n) => !n.outdated && n.reviewPath === file.path) : [],
+    openNote: (file, note) => openFile(selectionFiles.indexOf(file), note.id)
   })
 }
 
-/** The review notes of the repository: each shows under the files of the selection whose diff shows it or that it is carried to. */
 let repoNotes: ReviewNote[] = []
 let notesToken = 0
-/** Where the notes of other versions of each file of the selection stand on it (`notes.place`): carried, or outdated. */
-let notePlaces = new Map<SelectionFile, NotePlace[]>()
-let placesToken = 0
+let reviewFileRestore: PanelView | undefined
 
-/**
- * Asks the worker where the notes of other versions stand on the files of the selection a note may be carried to (`placeCandidate`),
- * PLACE_FILES files a request. The answer redraws the files unless the selection, the repository or the notes changed since; until
- * it comes, the places taken last stay. A failed request carries no notes: the worker logs an error of its own, not a request the
- * frame stopped waiting for.
- */
-function placeNotes(): void {
-  const token = ++placesToken
-  const files = selectionFiles.filter((file) => placeCandidate(repoNotes, file))
-  if (!repo || !files.length) {
-    notePlaces = new Map()
-    return
-  }
-  const root = repo.root
-  const chunks: SelectionFile[][] = []
-  for (let i = 0; i < files.length; i += PLACE_FILES) chunks.push(files.slice(i, i + PLACE_FILES))
-  void Promise.all(chunks.map((chunk) => api.notesPlace(root, chunk).then((answer) => answer.places, (): NotePlace[][] => []))).then((answers) => {
-    if (token !== placesToken) return
-    notePlaces = new Map(chunks.flatMap((chunk, i) => chunk.map((file, j) => [file, answers[i][j] ?? []] as const)))
-    drawFiles()
-  })
-}
-
-/** Loads the notes of `root`; a failure shows none and says so in the banner. */
-function loadNotes(root: string): void {
+async function loadReviewNotes(root: string, range: HeadReview): Promise<void> {
   const token = ++notesToken
-  void api.notes(root).then((answer) => answer.notes, (error) => {
-    if (token === notesToken) showBanner(t('notesLoadFailed', { error: errorMessage(error) }), 'error')
-    return []
-  }).then((notes) => {
-    if (token !== notesToken) return
-    repoNotes = notes
-    placeNotes()
-    if (fileTree.length) drawFiles()
-  })
+  try {
+    const [answer, drafts] = await Promise.all([api.reviewNotes(root, range.branch, range.head), api.draftPaths(root, range.branch)])
+    if (token !== notesToken || snapshot !== range) return
+    repoNotes = answer.notes
+    reviewDrafts = new Set(drafts)
+    if (answer.warning) showBanner(answer.warning, 'info')
+  } catch (error) {
+    if (token !== notesToken || snapshot !== range) return
+    if (errorMessage(error) === t('reviewRangeChanged')) scheduleRefresh(50)
+    else showBanner(t('notesLoadFailed', { error: errorMessage(error) }), 'error')
+  }
+  // Restore against the complete tree: an intermediate tree without discussion rows would clamp the scrollbar.
+  const restore = reviewFileRestore
+  reviewFileRestore = undefined
+  if (fileTree.length) {
+    drawFiles()
+    if (restore) {
+      filesPane.firstElementChild?.scrollTo(0, restore.scroll ?? 0)
+      if (currentFile) markCurrentFile(currentFile)
+    }
+  }
 }
 
-// A note was added, answered, resolved or deleted, here or in a Diff tab: its rows under the files follow.
-orca.plugin.on('notes.changed', ({ root }: { root: string }) => {
-  if (root === repo?.root) loadNotes(root)
-})
+const notesChanged = ({ root }: { root: string }) => {
+  if (root === repo?.root && reviewing && snapshot) void loadReviewNotes(root, snapshot)
+}
+orca.plugin.on('notes.changed', notesChanged)
+orca.plugin.on('drafts.changed', notesChanged)
+
+function setModeLayout(active: boolean): void {
+  if (active !== reviewing) {
+    reviewing = active
+    reviewSections = normalizeSections({ collapsed: { branches: true, commits: true, details: true } })
+    column.setPrefs(activeSections())
+  }
+  reviewButton.setAttribute('aria-pressed', String(active))
+  reviewButton.title = t('reviewModeButton')
+  discussionsButton.hidden = !active
+}
+
+async function toggleReview(): Promise<void> {
+  if (!repo || modeBusy) return
+  const root = repo.root
+  rememberView()
+  modeBusy = true
+  reviewButton.disabled = true
+  try {
+    const mode = await api.reviewMode(root, !reviewing)
+    if (repo?.root !== root) return
+    setModeLayout(mode.active)
+    setRepo(repo, true)
+  } catch (error) {
+    if (repo?.root === root) showBanner(errorMessage(error), 'error')
+  } finally {
+    modeBusy = false
+    reviewButton.disabled = !repo
+  }
+}
+
+reviewButton.addEventListener('click', () => void toggleReview())
+filesPane.addEventListener('scroll', (event) => {
+  if (event.target === filesPane.firstElementChild && !pendingView) rememberView()
+}, true)
+
+async function loadReviewFiles(restore?: PanelView): Promise<void> {
+  if (!repo || !reviewing) return
+  const root = repo.root
+  const token = ++filesToken
+  try {
+    const next = await api.reviewSnapshot(root)
+    if (token !== filesToken || !reviewing) return
+    if (snapshot?.head === next.head && snapshot.from === next.from && snapshot.branch === next.branch && snapshot.base === next.base &&
+        snapshot.hashes.length === next.hashes.length && next.hashes.every((hash) => reviewHashes.has(hash))) return
+    const previous = snapshot
+    const closed = restore?.closedFolders ?? dirPaths(fileTree).filter((path) => !openFolders.has(path))
+    const oldPath = currentFile
+    snapshot = next
+    reviewHashes = new Set(next.hashes)
+    reviewButton.title = t('reviewModeButton') + ' · ' + next.branch + ' → ' + next.base
+    fileTree = buildFileTree(next.files)
+    selectionFiles = orderedFiles(fileTree)
+    openFolders.clear()
+    for (const path of dirPaths(fileTree)) if (!closed.includes(path)) openFolders.add(path)
+    currentFile = oldPath ? selectionFiles.find((f) => f.path === oldPath || f.oldPath === oldPath)?.path ?? null : null
+    filesSection.setSummary(t('filesCount', { count: next.files.length }))
+    repoNotes = []
+    reviewDrafts.clear()
+    reviewFileRestore = restore ?? reviewFileRestore
+    if (!selectionFiles.length) renderFilesNote(t('reviewNoChanges'))
+    else if (!previous && !reviewFileRestore) drawFiles()
+    renderRows()
+    updateDetails()
+    void loadReviewNotes(root, next)
+    if (previous) void api.refreshReviewDiff(root, next).catch((error) => {
+      if (token === filesToken) showBanner(errorMessage(error), 'error')
+    })
+  } catch (error) {
+    if (token !== filesToken) return
+    snapshot = null
+    reviewFileRestore = undefined
+    ++notesToken
+    reviewHashes.clear()
+    fileTree = []
+    selectionFiles = []
+    repoNotes = []
+    reviewDrafts.clear()
+    filesSection.setSummary('')
+    renderFilesNote(errorMessage(error))
+    renderRows()
+    updateDetails()
+    void api.refreshReviewDiff(root).catch(() => undefined)
+  }
+}
 
 function setAllFolders(open: boolean): void {
   openFolders.clear()
   if (open) for (const path of dirPaths(fileTree)) openFolders.add(path)
   if (fileTree.length) drawFiles()
+  rememberView()
 }
 
 /** Makes `selectionFiles[index]` the current file and shows its diff in the Diff tab, scrolled to the card of `note` when given. */
@@ -1263,22 +1401,16 @@ function openFile(index: number, note?: string): void {
   rememberView()
   drawFiles()
   const root = repo.root
-  void openTab(() => api.openDiff(root, filesHashes, selectionFiles[index], note))
+  const file = selectionFiles[index]
+  void openTab(() => reviewing ? api.openReviewDiff(root, file, note, snapshot?.branch) : api.openDiff(root, filesHashes, file, note))
 }
 
-/** An outdated note is not drawn in the diff of the selection: the worker opens the commit it was written in, as the Notes list of the tab does. */
-function openNoteCommit(id: string): void {
-  const root = repo?.root
-  if (root) void openTab(() => api.notesOpen(root, id))
-}
-
-function updateFiles(revealCurrent = false): void {
+function updateFiles(revealCurrent = false, restore?: PanelView): void {
+  if (reviewing) return
   const token = ++filesToken
   const hashes = selectedHashes()
   selectionFiles = []
   fileTree = []
-  // No places until the new files come: an answer for the old ones is dropped.
-  placeNotes()
   if (!repo || !hashes.length) {
     currentFile = null
     filesSection.setSummary('')
@@ -1293,9 +1425,8 @@ function updateFiles(revealCurrent = false): void {
       filesHashes = hashes
       fileTree = buildFileTree(files)
       selectionFiles = orderedFiles(fileTree)
-      placeNotes()
       openFolders.clear()
-      for (const path of dirPaths(fileTree)) openFolders.add(path)
+      for (const path of dirPaths(fileTree)) if (!restore?.closedFolders?.includes(path)) openFolders.add(path)
       // The open file stays open when the new selection still changes it.
       if (currentFile && !selectionFiles.some((file) => file.path === currentFile)) {
         currentFile = null
@@ -1303,10 +1434,10 @@ function updateFiles(revealCurrent = false): void {
       }
       filesSection.setSummary(t('filesCount', { count: files.length }))
       // A new selection's files start at the top: the redraw keeps the place the old tree was scrolled to.
-      filesPane.firstElementChild?.scrollTo(0, 0)
       if (files.length) {
         drawFiles()
-        if (revealCurrent && currentFile) filesPane.querySelector('.ft-row.current')?.scrollIntoView({ block: 'nearest' })
+        filesPane.firstElementChild?.scrollTo(0, restore?.scroll ?? 0)
+        if (revealCurrent && currentFile) markCurrentFile(currentFile)
       } else renderFilesNote('')
     })
     .catch((error) => {
@@ -1330,9 +1461,10 @@ let detailsStale = false
 let reloadDetails = () => {}
 function updateDetails(): void {
   const hashes = selectedHashes()
-  column.section('commits').setSummary(selected.size ? t('selectedCount', { count: selected.size }) : '')
+  const count = reviewing ? reviewHashes.size : selected.size
+  column.section('commits').setSummary(count ? t('selectedCount', { count }) : '')
   column.section('details').setSummary(hashes.length ? t('commitsCount', { count: hashes.length }) : '')
-  detailsStale = prefs.sections.collapsed.details
+  detailsStale = activeSections().collapsed.details
   if (detailsStale) return
   if (!repo || !hashes.length) {
     detailsKey = ''
@@ -1754,7 +1886,7 @@ function commitMenu(x: number, y: number): void {
 
 /** The commit menu's items for the selection, for a right-click and for the commit letters; null with none selected. */
 function commitEntries(): MenuEntry[] | null {
-  if (!repo || !selected.size) return null
+  if (reviewing || !repo || !selected.size) return null
   const scope = scopeOf(repo)
   const hashes = selectedHashes()
   const commits = hashes.map((hash) => rows[indexByHash.get(hash) ?? -1])
@@ -1982,7 +2114,7 @@ orca.plugin.on('diff.current', ({ root, path }: { root: string; path: string }) 
 
 // The Diff tab opened a review note in its own commit: select that commit and its file here, leaving the keyboard where it is.
 orca.plugin.on('commit.reveal', ({ root, hash, path }: { root: string; hash: string; path: string }) => {
-  if (root === repo?.root) void revealCommit(hash, { focus: false, file: path })
+  if (root === repo?.root && !reviewing) void revealCommit(hash, { focus: false, file: path })
 })
 
 // ---------- Keyboard ----------
@@ -1997,9 +2129,9 @@ async function goToDiff(): Promise<void> {
   } catch (error) {
     return showBanner(errorMessage(error), 'error')
   }
-  // A selection whose files are still loading: wait for them rather than say there is none.
-  if (selected.size && !selectionFiles.length) await filesLoad
-  if (!selectionFiles.length) return showNotice(t('filesPlaceholder'))
+  // Wait for the current selection or the HEAD snapshot the panel is restoring.
+  if ((reviewing || selected.size) && !selectionFiles.length) await filesLoad
+  if (!selectionFiles.length) return showNotice(t(reviewing ? 'reviewNoChanges' : 'filesPlaceholder'))
   openFile(Math.max(0, selectionFiles.findIndex((file) => file.path === currentFile)))
 }
 
@@ -2039,6 +2171,7 @@ function refByFull(full: string | undefined): MenuRef | null {
 
 /** The menu a letter or Space acts on: the selected commits, or the branch row with focus (a folder row has none). */
 function areaMenu(id: SectionId) {
+  if (reviewing) return null
   if (id === 'commits') {
     const entries = commitEntries()
     // A selection whose rows are not there yet: the log is reloading after a filter changed.
@@ -2065,7 +2198,7 @@ mountPanelKeys({
     files: area('files', () => treeStop(filesPane)),
     details: area('details', () => detailsPane.querySelector<HTMLElement>('.cl-head'))
   },
-  isOpen: (id) => !prefs.sections.collapsed[id],
+  isOpen: (id) => !activeSections().collapsed[id],
   // The header's own click: it keeps the last open section open and saves the layout.
   toggle: (id) => column.section(id).header.click(),
   menu: areaMenu,

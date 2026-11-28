@@ -70,7 +70,7 @@ export interface Section {
 }
 
 /** Builds the sections `ids` from top to bottom; `onChange` runs after a collapse or a resize, to save `prefs`. */
-export function createColumn(ids: SectionId[], prefs: SectionPrefs, onChange: () => void): { element: HTMLElement; section(id: SectionId): Section } {
+export function createColumn(ids: SectionId[], prefs: SectionPrefs, onChange: () => void): { element: HTMLElement; section(id: SectionId): Section; setPrefs(next: SectionPrefs): void } {
   const element = h('div', { class: 'column' })
   const parts = new Map<SectionId, Section & { splitter: HTMLElement | null }>()
 
@@ -136,5 +136,5 @@ export function createColumn(ids: SectionId[], prefs: SectionPrefs, onChange: ()
   })
 
   layout()
-  return { element, section: (id) => parts.get(id)! }
+  return { element, section: (id) => parts.get(id)!, setPrefs(next) { prefs = next; layout() } }
 }

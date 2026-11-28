@@ -93,6 +93,23 @@ export interface SelectionFile extends FileChange {
   newBlob?: string
 }
 
+export interface HeadReview {
+  branch: string
+  base: string
+  head: string
+  from: string
+  hashes: string[]
+  files: SelectionFile[]
+}
+
+export interface ReviewCursor {
+  id: string
+  hashes: number
+  files: number
+}
+
+export type ReviewPage = HeadReview & { next?: ReviewCursor }
+
 export interface CommitDetails {
   hash: string
   parents: string[]
@@ -155,11 +172,20 @@ export interface NoteMessage {
   verdict?: NoteVerdict; fixed?: boolean; agent?: string
 }
 /** Where a review note is: the blob of one side of one file. */
-export interface NoteAnchor { path: string; side: NoteSide; blob: string; rev: string; start: NotePoint; end: NotePoint; quote: string }
+export interface NoteAnchor {
+  /** New side paired with an old-side selection at creation. null for a deleted file; absent in 0.8 records. */
+  oldTarget?: string | null
+  path: string; side: NoteSide; blob: string; rev: string; start: NotePoint; end: NotePoint; quote: string }
 /** A review note as the Diff tab sends it: its anchor and the user's first message. */
 export interface NoteDraft extends NoteAnchor { body: string; images?: NoteImage[] }
 /** A review note is a thread: the messages of the user and the agent, oldest first. */
 export interface ReviewNote extends NoteAnchor {
+  /** Commit pair in the original cumulative diff, when recorded. */
+  range?: { from: string; to: string }
+  /** Branch chosen at creation or explicit adoption of a legacy thread. */
+  branch?: string
+  /** Path in the requested HEAD diff. Computed for this reply only. */
+  reviewPath?: string
   id: string
   createdAt: number
   messages: NoteMessage[]
@@ -360,6 +386,12 @@ export type PatchResult =
 
 /** What the Diff tab of a repository shows: the files of the selection a file was opened from. */
 export interface DiffTabState {
+  review?: boolean
+  branch?: string
+  head?: string
+  historical?: boolean
+  list?: true
+  reason?: string
   root: string
   files: SelectionFile[]
   index: number
@@ -379,6 +411,10 @@ declare module 'orca' {
     'log.selectionDepth': { input: { root: string; filter: LogFilter; skip: number; hashes: string[] }; output: number }
     'commit.details': { input: { root: string; hash: string }; output: CommitDetails }
     'file.diff': { input: { root: string; hash: string; path: string; oldPath?: string; wholeFile?: boolean }; output: WireDiff }
+    'review.mode': { input: { root: string; active?: boolean }; output: { active: boolean } }
+    'review.snapshot': { input: { root: string; cursor?: ReviewCursor }; output: ReviewPage }
+    'review.diffOpen': { input: { root: string; branch?: string; path?: string; to?: string; from?: string | null; note?: string }; output: { ok: boolean; reason?: string } }
+    'review.diffRefresh': { input: { root: string; head?: string; from?: string; branch?: string }; output: { ok: boolean; reason?: string } }
     'selection.files': { input: { root: string; hashes: string[] }; output: SelectionFile[] }
     'range.diff': { input: { root: string; from: string | null; to: string; path: string; oldPath?: string; wholeFile?: boolean }; output: WireDiff }
     'patch.create': { input: { root: string; hashes: string[]; path?: string; overwrite?: boolean }; output: PatchResult }
@@ -403,13 +439,17 @@ declare module 'orca' {
     'diff.focus': { input: { root: string }; output: { ok: boolean; reason?: string } }
     'diff.state': { input: { root: string }; output: DiffTabState | null }
     /** The Diff tab stepped to another file of its state. */
-    'diff.index': { input: { root: string; index: number }; output: { ok: boolean } }
+    'diff.index': { input: { root: string; index: number; open?: string }; output: { ok: boolean } }
+    'notes.review': { input: { root: string; branch: string; head: string }; output: { notes: ReviewNote[]; legacy: ReviewNote[]; warning?: string } }
+    'notes.include': { input: { root: string; id: string; branch: string; head: string }; output: NoteResult }
+    'drafts.place': { input: { root: string; branch: string; head: string; anchors: { anchor: Omit<NoteAnchor, 'quote'>; branch?: string }[] }; output: { branch?: string; at?: Omit<NoteAnchor, 'quote'>; path?: string }[] }
+    'drafts.paths': { input: { root: string; branch: string; paths?: string[]; images?: string[] }; output: string[] }
     'notes.list': { input: { root: string }; output: { notes: ReviewNote[]; warning?: string } }
     /** Opens the Diff tab on the commit whose own diff shows the note `id`, to scroll to it once, and posts `commit.reveal`; `reason` when the note, its commit or its file there is gone. */
     'notes.open': { input: { root: string; id: string }; output: { ok: boolean; reason?: string } }
     /** Per file of `files`, in their order: the notes of other versions of its sides carried to it, and the outdated ones; [] for a file with none. At most 100 files, else refused. */
     'notes.place': { input: { root: string; files: SelectionFile[] }; output: { places: NotePlace[][] } }
-    'notes.add': { input: { root: string; draft: NoteDraft }; output: NoteResult }
+    'notes.add': { input: { root: string; draft: NoteDraft; branch?: string; head?: string }; output: NoteResult }
     /** A new message of the user at the end of the thread; it opens a resolved one again. */
     'notes.reply': { input: { root: string; id: string; body: string; images?: NoteImage[] }; output: NoteResult }
     /** Changes a message of the user that was not sent. */
@@ -420,11 +460,11 @@ declare module 'orca' {
     'notes.remove': { input: { root: string; id: string; message: string }; output: NoteResult }
     'notes.resolve': { input: { root: string; id: string; resolved: boolean }; output: NoteResult }
     /** `all`: every thread of the root, those a cut list did not show too. */
-    'notes.delete': { input: { root: string; ids?: string[]; all?: boolean }; output: { ok: boolean; reason?: string } }
+    'notes.delete': { input: { root: string; ids?: string[]; all?: boolean; branch?: string; head?: string }; output: { ok: boolean; reason?: string } }
     /** The agent that got the repository's last send, when its terminal is open and it is free; null otherwise. */
     'notes.agent': { input: { root: string }; output: { agent: string | null } }
     /** Without `agent`: to the earlier agent, typed into its terminal, when it is free (`done`), else refused. With `agent`: always a new agent of that kind. */
-    'notes.send': { input: { root: string; ids: string[]; agent?: string }; output: { ok: true; review: string; to: 'same' | 'new' } | { ok: false; reason: string } }
+    'notes.send': { input: { root: string; ids: string[]; agent?: string; branch?: string; head?: string; outdated?: boolean }; output: { ok: true; review: string; to: 'same' | 'new' } | { ok: false; reason: string } }
     'skills.list': { input: { root: string }; output: { skills: string[] } }
     'skills.set': { input: { root: string; skills: string[] }; output: { ok: true; skills: string[] } | { ok: false; reason: string } }
     /** What the skill path field offers in `dir` (full, `~/…`, or from the repository root; '' is the root): subfolders and `.md` files, names only. */
@@ -450,6 +490,7 @@ declare module 'orca' {
     'diff.current': { root: string; path: string }
     /** The notes of `root` changed. */
     'notes.changed': { root: string }
+    'drafts.changed': { root: string }
     /** The Diff tab of `root` now shows commit `hash`, the commit of a note: the panel of `root` selects it and the file `path`. */
     'commit.reveal': { root: string; hash: string; path: string }
   }

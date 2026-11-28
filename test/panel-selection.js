@@ -1,5 +1,7 @@
 // Only the Orca host/worker boundary is faked. Clicks, file trees, log pages and frame reloads use the actual panel.
 const a = '/project', b = '/worktrees/project'
+const reviewing = new Set()
+let tip = 1, reviewOpened = 0
 let shift = 0, reveal = null, count = 70, pageRequests = 0
 let root = a, branches = ['main', 'topic'], openCount = 0, panel, listeners, holdFiles, holdPage
 const hash = (n) => n.toString(16).padStart(40, '0')
@@ -34,6 +36,23 @@ window.bridge = () => {
           const commits = Array.from({ length }, (_, i) => ({ hash: hash(arg.skip + i < shift ? 9000 : arg.skip + i - shift), parents: [], author: 'A', committer: 'A', authorTime: 1, commitTime: 1, email: 'a@e', refs: [], subject: subjectAt(arg.skip + i) }))
           return { commits, hasMore: arg.skip + length < total }
         }
+        if (name === 'review.mode') {
+          if (arg.active === true) reviewing.add(arg.root)
+          if (arg.active === false) reviewing.delete(arg.root)
+          return { active: reviewing.has(arg.root) }
+        }
+        if (name === 'review.snapshot') return {
+          branch: 'main', base: 'origin/main', from: hash(0), head: hash(tip), hashes: [hash(0), hash(tip)],
+          files: ['src/one.ts', 'src/tip' + tip + '.ts'].map((path) => ({ path, status: 'M', from: hash(0), to: hash(tip) }))
+        }
+        if (name === 'review.diffOpen') { reviewOpened++; return { ok: true } }
+        if (name === 'review.diffRefresh') return { ok: true }
+        if (name === 'notes.review') {
+          const note = { id: 'review-note', path: 'src/one.ts', reviewPath: 'src/one.ts', side: 'new', start: { line: 1, col: 0 },
+            end: { line: 1, col: 1 }, rev: hash(1), messages: [{ id: 'msg', author: 'user', at: 1, body: 'check this file' }] }
+          return { notes: [note, ...Array.from({ length: 55 }, (_, i) => ({ ...note, id: 'note-' + i })), { ...note, id: 'outdated', outdated: true }], legacy: [] }
+        }
+        if (name === 'drafts.paths') return ['src/one.ts']
         if (name === 'selection.files') {
           if (holdFiles) { const wait = holdFiles; holdFiles = null; await wait }
           return ['a.ts', ...Array.from({ length: 60 }, (_, i) => 'src/a' + i + '.ts'), 'src/chosen.ts'].map((path) => ({ path, status: 'A', from: null, to: arg.hashes[0] }))
@@ -156,6 +175,54 @@ async function run() {
   const tree = $('.ft').getBoundingClientRect()
   expect(chosen.top >= tree.top - 1 && chosen.bottom <= tree.bottom + 1, 'the restored file must be visible in its tree')
   expect(openCount === 2, 'restoring the file must leave the Diff tab alone')
+  const toggle = () => $('.toolbar button[aria-label="Review"]')
+  expect(toggle(), 'review toggle next to Refresh')
+  expect(!$('.sec-head [aria-label="Discussions and drafts"]').getClientRects().length, 'review entry points hidden in the journal')
+  const collapsed = (id) => $('.col-section[data-section="' + id + '"]').classList.contains('collapsed')
+  toggle().click()
+  await until(() => file('src/one.ts') && toggle().getAttribute('aria-pressed') === 'true', 'full review files')
+  await until(() => $('.ft-note[data-key="src/one.ts/#review-note"]'), 'review notes reach the file tree')
+  expect(!$('.ft-note[data-key="src/one.ts/#outdated"]'), 'outdated thread stays out of the active tree')
+  expect(['commits', 'branches', 'details'].every(collapsed) && !collapsed('files'), 'review focuses files')
+  $('.col-section[data-section="commits"] .sec-toggle').click()
+  expect($('.search input').getBoundingClientRect().height > 0 && $('.filters').getBoundingClientRect().height > 0, 'ordinary filters in the expanded section')
+  $('.search .toggle').click()
+  expect($('.search .toggle').classList.contains('on'), 'review regex preference set')
+  $('.search input').value = 'review only'
+  $('.search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  await until(() => $('.row[data-index="0"]') && !$('.row[data-index="1"]'), 'review filters affect the log')
+  expect(file('src/one.ts') && file('src/tip1.ts'), 'full branch files survive filtering')
+  mouse(0)
+  file('src/one.ts').click()
+  expect(reviewOpened === 1, 'opens the live review diff')
+  $('.ft').scrollTop = 720
+  tip = 2
+  listeners['repo.changed']({ root })
+  await until(() => file('src/tip2.ts') && file('src/one.ts')?.classList.contains('current'), 'new HEAD updates review without losing current file')
+  await until(() => $('.ft-note[data-key="src/one.ts/#note-54"]'), 'threads reload at the new HEAD')
+  expect($('.ft').scrollTop === 720, 'a new HEAD keeps the reading position among discussions')
+  file('src/tip2.ts').scrollIntoView({ block: 'nearest' })
+  file('src/tip2.ts').click()
+  mount()
+  await until(() => toggle()?.getAttribute('aria-pressed') === 'true' && file('src/tip2.ts')?.classList.contains('current') && $('.ft-note[data-key="src/one.ts/#note-54"]'), 'restores review and threads after frame reload')
+  const current = file('src/tip2.ts').getBoundingClientRect()
+  expect(current.top >= $('.ft').getBoundingClientRect().top - 1 && current.bottom <= $('.ft').getBoundingClientRect().bottom + 1, 'the selected file stays visible below restored discussions')
+  toggle().click()
+  await until(restore, 'leaving review restores prior log filter, selection and file')
+  expect(!$('.search input').value && !$('.search .toggle').classList.contains('on'), 'review search and flags leave journal search intact')
+  $('.search input').value = 'still typing'
+  $('.search input').dispatchEvent(new Event('input', { bubbles: true }))
+  toggle().click()
+  await until(() => toggle()?.getAttribute('aria-pressed') === 'true', 'entering before search debounce fires')
+  toggle().click()
+  await until(() => $('.search input').value === 'still typing' && toggle()?.getAttribute('aria-pressed') === 'false', 'an unapplied journal query survives review')
+  $('.search input').value = ''
+  $('.search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  await until(() => {
+    const row = $('.row.columns')
+    if (row) $('.viewport').scrollTop = row.offsetHeight * 54
+    return $('.row[data-index="54"]')
+  }, 'the unfiltered log returns')
   let release
   holdFiles = new Promise((done) => { release = done })
   mouse(54)

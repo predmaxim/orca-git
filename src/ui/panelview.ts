@@ -9,21 +9,25 @@ export interface PanelView {
   /** Number of rows through the deepest selected commit, to get back to it in larger pages. */
   depth: number
   file: string | null
+  scroll?: number
+  closedFolders?: string[]
 }
 
-const key = (root: string) => 'git-log.view.' + root
+const key = (root: string, branch?: string) => branch === undefined ? 'git-log.view.' + root : 'git-log.review-view.' + JSON.stringify([root, branch])
 const hash = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value)
 const strings = (value: unknown): string[] => Array.isArray(value) ? value.filter((s): s is string => typeof s === 'string' && s.length > 0) : []
 
-export function readView(root: string): PanelView | null {
+export function readView(root: string, branch?: string): PanelView | null {
   try {
-    const view = JSON.parse(localStorage.getItem(key(root)) ?? 'null')
+    const view = JSON.parse(localStorage.getItem(key(root, branch)) ?? 'null')
     if (!view || !Array.isArray(view.hashes) || !view.filter || typeof view.filter !== 'object' || Array.isArray(view.filter)) return null
     const filter: LogFilter = {}
     for (const name of ['branches', 'users', 'paths'] as const) {
       const values = strings(view.filter[name])
       if (values.length) filter[name] = values
     }
+    if (view.filter.regex === true) filter.regex = true
+    if (view.filter.matchCase === true) filter.matchCase = true
     if (typeof view.filter.text === 'string') filter.text = view.filter.text
     if (Number.isFinite(view.filter.since)) filter.since = view.filter.since
     if (Number.isFinite(view.filter.until)) filter.until = view.filter.until
@@ -33,16 +37,18 @@ export function readView(root: string): PanelView | null {
       cursor: hash(view.cursor) ? view.cursor : null,
       anchor: hash(view.anchor) ? view.anchor : null,
       depth: Number.isSafeInteger(view.depth) && view.depth > 0 ? view.depth : 0,
-      file: typeof view.file === 'string' ? view.file : null
+      file: typeof view.file === 'string' ? view.file : null,
+      scroll: Number.isFinite(view.scroll) && view.scroll > 0 ? view.scroll : 0,
+      closedFolders: strings(view.closedFolders)
     }
   } catch {
     return null
   }
 }
 
-export function writeView(root: string, view: PanelView): void {
+export function writeView(root: string, view: PanelView, branch?: string): void {
   try {
-    localStorage.setItem(key(root), JSON.stringify(view))
+    localStorage.setItem(key(root, branch), JSON.stringify(view))
   } catch {
     // The panel still works in memory if the browser refuses storage.
   }

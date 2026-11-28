@@ -8,7 +8,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-test('the Git panel reflows commits and restores each worktree through navigation and a fresh frame', async (t) => {
+test('the Git panel reflows commits and restores each worktree through navigation and a fresh frame', (t) => run(t, 'panel-selection'))
+test('file review marks use the live rows and native scrollbar geometry', (t) => run(t, 'file-marks'))
+
+test('review draft storage, restored text and explicit reanchoring survive replacement frames', (t) => run(t, 'review-drafts'))
+
+async function run(t, script) {
   const chromium = process.env.CHROMIUM_BIN || 'chromium'
   if (!nodeModule.stripTypeScriptTypes || spawnSync(chromium, ['--version']).status !== 0) {
     return t.skip('requires Chromium and Node with TypeScript stripping')
@@ -23,10 +28,10 @@ test('the Git panel reflows commits and restores each worktree through navigatio
         res.end()
         result.resolve(message)
       } else if (path === '/') {
-        res.end('<script type="module" src="/test/panel-selection.js"></script>')
+        res.end(`<script type="module" src="/test/${script}.js"></script>`)
       } else if (path === '/src/vendor/inter/InterVariable.woff2') {
         res.writeHead(200, { 'content-type': 'font/woff2' }).end(await readFile(new URL('..' + path, import.meta.url)))
-      } else if (path === '/test/panel-selection.js' || /^\/src\/(?:[\w-]+\/)*[\w.-]+\.(?:js|ts|html|css|svg)$/.test(path)) {
+      } else if (path === `/test/${script}.js` || /^\/src\/(?:[\w-]+\/)*[\w.-]+\.(?:js|ts|html|css|svg)$/.test(path)) {
         let source = await readFile(new URL('..' + path, import.meta.url), 'utf8')
         if (path.endsWith('.ts')) source = nodeModule.stripTypeScriptTypes(source)
         if (path.endsWith('panel.html')) source = source.replace('<script type="module"', '<script>window.orca = parent.bridge()</script><script type="module"')
@@ -54,4 +59,6 @@ test('the Git panel reflows commits and restores each worktree through navigatio
     await new Promise((resolve) => server.close(resolve))
     await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
-})
+}
+
+test('only a review diff shows its current, outdated and legacy discussions', (t) => run(t, 'review-diff'))

@@ -1,9 +1,10 @@
 // The file tree of a commit selection, drawn; the tree itself is built in shared/filetree.ts.
 import type { ReviewNote, SelectionFile } from '../shared/protocol.ts'
-import type { FileNode } from '../shared/filetree.ts'
+import { orderedFiles, type FileNode } from '../shared/filetree.ts'
 import { t, type MessageKey } from '../shared/i18n.ts'
 import { lastAnswer, noteTone, type NoteTone } from '../shared/notes.ts'
 import { h, icon, mountTree } from './dom.ts'
+import { focusedMark, mountFileMarks, type FileMark } from './filemarks.ts'
 import { fileIcon, folderIcon } from './fileicons.ts'
 import { shortHash, statusName } from './format.ts'
 import { active } from './notemodel.ts'
@@ -17,6 +18,8 @@ export interface FileTreeHost {
   onToggle(): void
   /** The review notes shown under `file`, in their order: its own, those carried to it, and the outdated ones with `outdated`. */
   notes?(file: SelectionFile): ReviewNote[]
+  review?: boolean
+  drafts?(file: SelectionFile): boolean
   /** Opens `file` in the Diff tab, scrolled to the card of `note`; an outdated note, in the commit it was written in. */
   openNote?(file: SelectionFile, note: ReviewNote): void
 }
@@ -45,6 +48,13 @@ export function dirPaths(nodes: FileNode[]): string[] {
 export function renderFileTree(container: HTMLElement, nodes: FileNode[], host: FileTreeHost): void {
   const rows: HTMLElement[] = []
   const depths: number[] = []
+  const marks: FileMark[] = []
+  const addMark = (file: SelectionFile, notes: ReviewNote[], row: HTMLElement) => {
+    if (!host.review) return
+    const comment = notes.some((note) => !note.outdated)
+    const draft = host.drafts?.(file) ?? false
+    if (comment || draft) marks.push({ row, path: file.path, comment, draft })
+  }
   const walk = (list: FileNode[], depth: number): void => {
     for (const node of list) {
       depths.push(depth)
@@ -74,6 +84,9 @@ export function renderFileTree(container: HTMLElement, nodes: FileNode[], host: 
           )
         )
         if (open) walk(node.children, depth + 1)
+        else if (host.review) {
+          for (const file of orderedFiles(node.children)) addMark(file, host.notes?.(file) ?? [], rows[rows.length - 1])
+        }
       } else {
         const { file } = node
         const letter = file.status[0] ?? 'M'
@@ -97,6 +110,7 @@ export function renderFileTree(container: HTMLElement, nodes: FileNode[], host: 
             unresolved > 0 && h('span', { class: 'ft-count ft-notes' }, icon('note'), String(unresolved))
           )
         )
+        addMark(file, notes, rows[rows.length - 1])
         // Its notes, as Azure DevOps lists the threads of a file under it: leaves one level deeper, open ones first.
         for (const note of notes) {
           depths.push(depth + 1)
@@ -124,5 +138,23 @@ export function renderFileTree(container: HTMLElement, nodes: FileNode[], host: 
     }
   }
   walk(nodes, 0)
+  const focus = focusedMark(container)
   mountTree(container, rows, depths, 'ft')
+  if (!marks.length) return
+  const tree = container.firstElementChild as HTMLElement
+  mountFileMarks(tree, marks, (path) => {
+    if (!tree.isConnected) return
+    const selector = `.ft-row.file[data-key="${CSS.escape(path)}"]`
+    let row = tree.querySelector<HTMLElement>(selector)
+    if (!row) {
+      for (const dir of dirPaths(nodes)) if (path.startsWith(dir + '/')) host.expanded.add(dir)
+      host.onToggle()
+      row = container.querySelector<HTMLElement>(selector)
+    }
+    if (!row) return
+    const scroller = row.parentElement!
+    const rect = row.getBoundingClientRect()
+    scroller.scrollTop += rect.top - scroller.getBoundingClientRect().top + (rect.height - scroller.clientHeight) / 2
+    row.focus({ preventScroll: true })
+  }, focus)
 }

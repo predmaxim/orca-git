@@ -207,3 +207,80 @@ test('notes.place carries a stored note to the files a frame sends, at most 100 
   assert.ok(worker.logs.some((line) => line === `notes not placed: ${tooMany}`))
   await worker.deactivate()
 })
+
+test('branch review carries current lines, restores the same thread, and outdates a deletion that returned', async () => {
+  const { git, commit, files, blob } = repo()
+  const base = commit('base', { 'a.txt': text('left', 'delete', 'right') })
+  const a = commit('A', { 'a.txt': text('left', 'selected', 'right') })
+  const kept = { ...note('n', 'new', blob(a), a, 2, 2), branch: 'main' }
+  const removed = { ...note('d', 'old', blob(base), base, 2, 2), branch: 'main' }
+  const project = async (to: string, versions: string[]) => {
+    const { reviewThreads } = await import('./notePlace.ts')
+    return reviewThreads(git, [kept, removed, { ...kept, id: 'other', branch: 'other' }], { branch: 'main', hashes: versions, files: await files(versions) }, new Map())
+  }
+  const b = commit('B', { 'a.txt': text('insert', 'left', 'selected', 'right') })
+  const atB = await project(b, [a, b])
+  assert.deepEqual(atB.notes.map((n) => [n.id, n.start.line, n.reviewPath]), [['n', 3, 'a.txt'], ['d', 2, 'a.txt']])
+  const c = commit('C', { 'a.txt': text('insert', 'left', 'delete', 'right') })
+  assert.deepEqual((await project(c, [a,b,c])).notes.map((n) => n.outdated), [true, true])
+  const d = commit('D', { 'a.txt': text('insert', 'left', 'selected', 'right') })
+  assert.deepEqual((await project(d, [a,b,c,d])).notes.map((n) => [n.id, n.start.line, n.outdated]), [['n',3,undefined], ['d',2,undefined]])
+})
+
+test('legacy attribution needs an in-range revision on one local branch; identical paths or shared commits do not establish ownership', async () => {
+  const { git, commit, files, blob, run } = repo()
+  const base = commit('base', { 'a.txt': text('base') })
+  const a = commit('A', { 'a.txt': text('one') })
+  const n = note('n', 'new', blob(a), a, 1, 1)
+  const common = note('o', 'old', blob(base), base, 1, 1)
+  const review = { branch: 'main', hashes: [a], files: await files([a]) }
+  const { reviewThreads } = await import('./notePlace.ts')
+  assert.deepEqual((await reviewThreads(git, [n,common], review, new Map())).notes.map((n) => n.id), ['n'])
+  run('branch', 'other', a)
+  assert.deepEqual((await reviewThreads(git, [n,common], review, new Map())).legacy.map((n) => n.id), ['n','o'])
+})
+
+test('old context remains live, and restoring just part of the selected deletion makes its thread outdated', async () => {
+  const { git, commit, files, blob } = repo()
+  const base = commit('common', { 'a.txt': text('context','drop one','drop two','tail') })
+  const a = commit('remove lines', { 'a.txt': text('context','tail') })
+  const original = { branch:'main', oldTarget:blob(a) }
+  const context = { ...note('context','old',blob(base),base,1,1), ...original }
+  const removal = { ...note('removed','old',blob(base),base,2,3), ...original }
+  const mixed = { ...note('mixed','old',blob(base),base,1,2), ...original }
+  const { reviewThreads } = await import('./notePlace.ts')
+  const testScope = async (hashes: string[]) => (await reviewThreads(git,[context,removal,mixed],{branch:'main',hashes,files:await files(hashes)},new Map())).notes.map(n=>n.outdated)
+  assert.deepEqual(await testScope([a]), [undefined,undefined,undefined])
+  const b = commit('restore second', { 'a.txt': text('context','drop two','tail') })
+  assert.deepEqual(await testScope([a,b]), [undefined,true,undefined])
+  const c = commit('remove again', { 'a.txt': text('context','tail') })
+  assert.deepEqual(await testScope([a,b,c]), [undefined,undefined,undefined])
+})
+
+test('draft attribution hides a unique foreign revision and leaves a shared base available for adoption', async () => {
+  const {root,commit,run,blob} = repo()
+  const base = commit('base',{'a.txt':'base'})
+  run('update-ref','refs/remotes/origin/main',base)
+  run('symbolic-ref','refs/remotes/origin/HEAD','refs/remotes/origin/main')
+  const head = commit('mine',{'a.txt':'mine'})
+  run('switch','-qc','other',base)
+  const other = commit('their change',{'a.txt':'other'})
+  run('switch','-q','main')
+  const worker = await mountWorker(main,{host:host(root)})
+  await worker.request('review.mode',{root,active:true})
+  const anchor = (rev: string) => note('n','new',blob(rev),rev,1,1)
+  const placed = await worker.request('drafts.place',{root,branch:'main',head,anchors:[{anchor:anchor(other)},{anchor:anchor(base)}]})
+  assert.deepEqual(placed,[{branch:'other'},{}])
+  await worker.deactivate()
+})
+
+test('inserting or removing an indistinguishable copy next to the selected line never picks one silently', async () => {
+  const {git,commit,files,blob} = repo()
+  commit('base',{'a.txt':'base'})
+  const a = commit('A',{'a.txt':text('before','X','after')})
+  const b = commit('B',{'a.txt':text('before','X','X','after')})
+  const { reviewAnchor } = await import('./notePlace.ts')
+  assert.equal(await reviewAnchor(git,note('n','new',blob(a),a,2,2),await files([a,b]),new Map()),null)
+  const c = commit('C',{'a.txt':text('before','X','after')})
+  assert.equal(await reviewAnchor(git,note('n','new',blob(b),b,2,2),await files([a,b,c]),new Map()),null)
+})

@@ -57,7 +57,8 @@ export function checkDraft(input: unknown): NoteDraft | null {
   const body = checkBody(d.body)
   if (body === null) return null
   const images = keepImages(d.images)
-  return { path: d.path, side: d.side, blob: d.blob, rev: d.rev, start, end, quote: d.quote.slice(0, MAX_QUOTE), body, ...(images.length ? { images } : {}) }
+  const target = d.side === 'old' && (d.oldTarget === null || typeof d.oldTarget === 'string' && HEX.test(d.oldTarget)) ? { oldTarget: d.oldTarget as string | null } : {}
+  return { path: d.path, side: d.side, blob: d.blob, rev: d.rev, ...target, start, end, quote: d.quote.slice(0, MAX_QUOTE), body, ...(images.length ? { images } : {}) }
 }
 
 /** The notes the list names, in its order; a list of another shape (the unreleased one) is empty, and so is a value no note is in. */
@@ -92,14 +93,14 @@ const failed = (error: unknown): { ok: false; reason: string } => ({ ok: false, 
 
 export const listNotes = (store: NoteStore, root: string): Promise<ReviewNote[]> => read(store, root)
 
-export function addNote(store: NoteStore, root: string, draft: unknown, now = Date.now()): Promise<NoteResult> {
+export function addNote(store: NoteStore, root: string, draft: unknown, now = Date.now(), branch?: string, range?: ReviewNote['range']): Promise<NoteResult> {
   return serial(async () => {
     const notes = await read(store, root)
     if (notes.length >= MAX_NOTES) return { ok: false, reason: t('notesFull') }
     const checked = checkDraft(draft)
     if (!checked) return { ok: false, reason: t('noteInvalid') }
     const { body, images, ...anchor } = checked
-    const note: ReviewNote = { ...anchor, id: newId(), createdAt: now, messages: [{ id: newId(), author: 'user', body, at: now, ...(images ? { images } : {}) }] }
+    const note: ReviewNote = { ...anchor, ...(branch ? { branch } : {}), ...(range ? { range } : {}), id: newId(), createdAt: now, messages: [{ id: newId(), author: 'user', body, at: now, ...(images ? { images } : {}) }] }
     try {
       await store.set(noteKey(root, note.id), note)
     } catch (error) {
@@ -312,4 +313,9 @@ export function fitList(notes: ReviewNote[]): { notes: ReviewNote[]; cut: number
     kept.add(note)
   }
   return { notes: notes.filter((n) => kept.has(n)), cut: notes.length - kept.size }
+}
+
+/** Adopting an old thread changes only its branch, including when an agent answered it during the request. */
+export function includeNote(store: NoteStore, root: string, id: string, branch: string): Promise<NoteResult> {
+  return changeNote(store, root, id, (note) => note.branch && note.branch !== branch ? t('noteInvalid') : { ...note, branch })
 }

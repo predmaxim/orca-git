@@ -4,7 +4,7 @@ import { t } from '../shared/i18n.ts'
 import { lastAnswer, MAX_MESSAGES, stateOf, unsentOf, waitingFor } from '../shared/notes.ts'
 import * as main from './main.ts'
 import { addNote, deleteNotes, editMessage, listNotes, markSent, markUnsent, noteKey, notesKey, pendingRoots, removeMessage, replyNote, resendNote, resolveNote, setAnswers, setNotesLog, type NoteStore } from './notes.ts'
-import { draft, fixture, host, memory } from './testkit.ts'
+import { enableReview, reviewDraft, draft, fixture, host, memory } from './testkit.ts'
 
 const answer = (review: string, body = 'no') => ({ review, verdict: 'refuted', fixed: false, body, at: 9 }) as const
 
@@ -278,7 +278,8 @@ test('the worker stores a note and tells the frames', async () => {
   try {
     const h = host(root)
     const worker = await mountWorker(main, { host: h })
-    const added = await worker.request('notes.add', { root, draft: draft() })
+    await enableReview(worker, root)
+    const added = await worker.request('notes.add', { root, draft: reviewDraft(root) })
     assert.ok(added.ok && added.note)
     assert.deepEqual(worker.posts.slice(-1), [{ event: 'notes.changed', payload: { root } }])
     assert.equal((await worker.request('notes.list', { root })).notes.length, 1)
@@ -307,7 +308,7 @@ test('the list answers at most 900000 bytes of threads, leaving out resolved and
     // Five threads of about 252 KB each, of which three fit; the resolved one is the newest.
     const { body, ...anchor } = draft()
     const thread = (id: string, createdAt: number, resolved: boolean) => ({
-      ...anchor, id, createdAt, ...(resolved ? { resolvedAt: 9 } : {}),
+      ...anchor, branch: 'main', id, createdAt, ...(resolved ? { resolvedAt: 9 } : {}),
       messages: Array.from({ length: 62 }, (_, i) => ({ id: `m${i}`, author: 'user', body: 'x'.repeat(4000), at: 1 }))
     })
     const threads = [thread('aaaaaaaaaaa1', 5, true), ...[2, 3, 4, 5].map((i) => thread(`aaaaaaaaaaa${i}`, i - 1, false))]
@@ -315,6 +316,7 @@ test('the list answers at most 900000 bytes of threads, leaving out resolved and
     const storage: any = { [notesKey(root)]: { root, ids }, ...Object.fromEntries(threads.map((n) => [noteKey(root, n.id), n])) }
     const h = host(root, {}, storage)
     const worker = await mountWorker(main, { host: h })
+    await enableReview(worker, root)
     const listed = await worker.request('notes.list', { root })
     assert.deepEqual(listed.notes.map((n) => n.id), ['aaaaaaaaaaa3', 'aaaaaaaaaaa4', 'aaaaaaaaaaa5'])
     assert.equal(listed.warning, t('notesCut', { count: 2 }))
@@ -387,4 +389,34 @@ test('deleting all takes a thread that was added just before it', async () => {
   assert.equal((await listNotes(store, '/r')).length, 1)
   assert.equal((await deleteNotes(store, '/r', 'all')).length, 1)
   assert.deepEqual(await listNotes(store, '/r'), [])
+})
+
+test('review mutations check the active scope and preserve hidden worktree threads', async () => {
+  const root = fixture()
+  try {
+    const input = reviewDraft(root)
+    const { body, ...anchor } = input
+    const thread = { ...anchor, createdAt: 1, messages: [{ id: 'm1', author:'user', body, at:1 }] }
+    const other = { ...thread, id: '000000000001', branch:'other' }
+    const old = { ...thread, id: '000000000002', rev:'c'.repeat(40) }
+    const data = { [notesKey(root)]: {root, ids:[other.id,old.id]}, [noteKey(root,other.id)]: other, [noteKey(root,old.id)]: old }
+    const h = host(root, {'agent.launch': {terminalId:'t'}}, JSON.parse(JSON.stringify(data)))
+    const worker = await mountWorker(main, {host:h})
+    const scope = {root, branch:'main', head:input.rev}
+    const send = (id: string, head = input.rev) => worker.request('notes.send', {...scope,head,ids:[id],agent:'claude'})
+    assert.equal((await worker.request('notes.add', {...scope,draft:input})).ok,false)
+    await enableReview(worker,root)
+    const listed = await worker.request('notes.review',scope)
+    assert.deepEqual(listed.notes,[])
+    assert.deepEqual(listed.legacy.map(n => n.id),[old.id])
+    assert.equal((await send(other.id)).ok,false)
+    assert.equal((await send(old.id)).ok,false)
+    const included = await worker.request('notes.include',{...scope,id:old.id})
+    assert.ok(included.ok && included.note)
+    assert.deepEqual(included.note.messages,old.messages)
+    assert.equal((await send(old.id,'f'.repeat(40))).ok,false)
+    await worker.request('notes.delete',{...scope,all:true})
+    assert.deepEqual((await worker.request('notes.list',{root})).notes.map(n=>n.id),[other.id])
+    await worker.deactivate()
+  } finally { rmSync(root,{recursive:true,force:true}) }
 })

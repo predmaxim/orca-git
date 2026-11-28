@@ -9,7 +9,7 @@ import { answerImages, imageKind, probes, putImage, readImage, storeImage, sweep
 import * as main from './main.ts'
 import { noteKey, notesKey } from './notes.ts'
 import { notesFile, readAnswers, reviewPaths } from './review.ts'
-import { draft, fixture, host } from './testkit.ts'
+import { enableReview, reviewDraft, draft, fixture, host } from './testkit.ts'
 
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4, 5])
 const scratch = (): string => mkdtempSync(join(tmpdir(), 'git-log-images-'))
@@ -216,17 +216,19 @@ test('a message names only images that are stored, and the thread keeps their fi
   const root = fixture()
   try {
     const worker = await mountWorker(main, { host: host(root) })
+    await enableReview(worker, root)
+    await worker.request('drafts.paths', {root, branch:'main', paths:[], images:[]})
     const put = (await worker.request('images.put', { root, upload: 'aaaaaaaaaaaa', index: 0, last: true, data: base64(PNG), name: 'p.png' })) as any
     const image = put.image
     const file = join(root, '.orca-git-log', 'images', image.id)
     // The frame's numbers and name are not believed; a missing file or a bad id is refused.
     const lie = { id: image.id, name: 'a/../b\u0001.png', bytes: 1 }
-    assert.equal(((await worker.request('notes.add', { root, draft: draft({ images: [{ id: '000000000000.png', name: 'x', bytes: 1 }] }) })) as any).ok, false)
-    assert.equal(((await worker.request('notes.add', { root, draft: draft({ images: [{ id: '../x', name: 'x', bytes: 1 }] }) })) as any).ok, false)
-    assert.equal(((await worker.request('notes.add', { root, draft: draft({ images: Array(6).fill(lie) }) })) as any).reason, t('imageMany'))
-    const first = (await worker.request('notes.add', { root, draft: draft({ images: [lie] }) })) as any
+    assert.equal(((await worker.request('notes.add', { root, draft: reviewDraft(root, { images: [{ id: '000000000000.png', name: 'x', bytes: 1 }] }) })) as any).ok, false)
+    assert.equal(((await worker.request('notes.add', { root, draft: reviewDraft(root, { images: [{ id: '../x', name: 'x', bytes: 1 }] }) })) as any).ok, false)
+    assert.equal(((await worker.request('notes.add', { root, draft: reviewDraft(root, { images: Array(6).fill(lie) }) })) as any).reason, t('imageMany'))
+    const first = (await worker.request('notes.add', { root, draft: reviewDraft(root, { images: [lie] }) })) as any
     assert.deepEqual(first.note.messages[0].images, [{ id: image.id, name: 'b.png', bytes: PNG.length }])
-    const second = (await worker.request('notes.add', { root, draft: draft({ images: [lie] }) })) as any
+    const second = (await worker.request('notes.add', { root, draft: reviewDraft(root, { images: [lie] }) })) as any
     const reply = (await worker.request('notes.reply', { root, id: second.note.id, body: 'more', images: [lie] })) as any
     assert.deepEqual(reply.note.messages[1].images, [{ id: image.id, name: 'b.png', bytes: PNG.length }])
     // The notes file lists the full path of each image under its message's header, at column 0.
@@ -242,7 +244,7 @@ test('a message names only images that are stored, and the thread keeps their fi
     assert.equal(existsSync(file), false)
     // A thread deleted takes its images too, also with `all`.
     const again = (await worker.request('images.put', { root, upload: 'cccccccccccc', index: 0, last: true, data: base64(PNG), name: 'p.png' })) as any
-    await worker.request('notes.add', { root, draft: draft({ images: [again.image] }) })
+    await worker.request('notes.add', { root, draft: reviewDraft(root, { images: [again.image] }) })
     assert.equal(existsSync(file), true)
     await worker.request('notes.delete', { root, all: true })
     assert.equal(existsSync(file), false)
@@ -281,7 +283,9 @@ test('the images of an answer go into the thread, and the same answer read again
   const root = fixture()
   try {
     const worker = await mountWorker(main, { host: host(root, { 'agent.launch': { terminalId: 't-1' } }) })
-    const added = (await worker.request('notes.add', { root, draft: draft() })) as any
+    await enableReview(worker, root)
+    await worker.request('drafts.paths', {root, branch:'main', paths:[], images:[]})
+    const added = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
     const sent = (await worker.request('notes.send', { root, ids: [added.note.id], agent: 'claude' })) as any
     const { answers, notes } = reviewPaths(root, sent.review)
     // An answer written as the notes file tells: the picture next to the answer file, shown by its bare name.
@@ -392,7 +396,9 @@ test('an answers folder, or a folder above it, that is a link reads no answer an
   const outside = scratch()
   try {
     const worker = await mountWorker(main, { host: host(root, { 'agent.launch': { terminalId: 't-1' } }) })
-    const added = (await worker.request('notes.add', { root, draft: draft() })) as any
+    await enableReview(worker, root)
+    await worker.request('drafts.paths', {root, branch:'main', paths:[], images:[]})
+    const added = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
     const sent = (await worker.request('notes.send', { root, ids: [added.note.id], agent: 'claude' })) as any
     const { answers, dir } = reviewPaths(root, sent.review)
     writeFileSync(join(outside, 'shot.png'), PNG)
@@ -422,7 +428,9 @@ test('the image of an answer that is replaced goes, and an unused file older tha
   const root = fixture()
   try {
     const worker = await mountWorker(main, { host: host(root, { 'agent.launch': { terminalId: 't-1' } }) })
-    const added = (await worker.request('notes.add', { root, draft: draft() })) as any
+    await enableReview(worker, root)
+    await worker.request('drafts.paths', {root, branch:'main', paths:[], images:[]})
+    const added = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
     const sent = (await worker.request('notes.send', { root, ids: [added.note.id], agent: 'claude' })) as any
     const { answers } = reviewPaths(root, sent.review)
     const other = Uint8Array.from([...PNG, 9, 9])
@@ -473,4 +481,55 @@ test('the sweep leaves what a message uses, what is not an image name and what i
   } finally {
     gone(root, outside)
   }
+})
+
+test('a late cleanup protects editor attachments before and after the legacy draft index arrives', async () => {
+  const root = fixture()
+  try {
+    const worker = await mountWorker(main,{host:host(root)})
+    await enableReview(worker,root)
+    const put = await worker.request('images.put',{root,upload:'aaaaaaaaaaaa',index:0,last:true,data:base64(PNG),name:'draft.png'})
+    assert.ok(put.ok && put.image)
+    const file = join(root,'.orca-git-log','images',put.image.id)
+    const old = new Date(Date.now()-2*86400000)
+    utimesSync(file,old,old)
+    const clean = async () => {
+      const note = await worker.request('notes.add',{root,draft:reviewDraft(root,{images:[put.image!]})})
+      assert.ok(note.ok && note.note)
+      await worker.request('notes.delete',{root,ids:[note.note.id]})
+    }
+    await clean()
+    assert.equal(existsSync(file),true,'0.8 draft index is still unknown')
+    await worker.request('drafts.paths',{root,branch:'main',paths:['three.txt'],images:[put.image.id]})
+    await clean()
+    assert.equal(existsSync(file),true,'open editor still references the image')
+    await worker.request('drafts.paths',{root,branch:'main',paths:[],images:[]})
+    await clean()
+    assert.equal(existsSync(file),false)
+    await worker.deactivate()
+  } finally { gone(root) }
+})
+
+test('a freshly attached duplicate survives deleting its old thread while the editor publishes its pins', async () => {
+  const root = fixture()
+  try {
+    const worker = await mountWorker(main,{host:host(root)})
+    await enableReview(worker,root)
+    await worker.request('drafts.paths',{root,branch:'main',paths:[],images:[]})
+    const path = join(root,'picture.png')
+    writeFileSync(path,PNG)
+    const attach = async () => {
+      const result = await worker.request('images.attach',{root,path})
+      assert.ok(result.ok)
+      return result.image
+    }
+    const image = await attach()
+    const before = await worker.request('notes.add',{root,draft:reviewDraft(root,{images:[image]})})
+    assert.ok(before.ok && before.note)
+    const again = await attach()
+    await worker.request('notes.delete',{root,ids:[before.note.id]})
+    const after = await worker.request('notes.add',{root,draft:reviewDraft(root,{images:[again]})})
+    assert.ok(after.ok && after.note)
+    await worker.deactivate()
+  } finally { gone(root) }
 })

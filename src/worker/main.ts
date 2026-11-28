@@ -3,8 +3,8 @@ import { appendFileSync, closeSync, constants, existsSync, fstatSync, mkdirSync,
 import { dirname, join, resolve } from 'node:path'
 import type { OrcaWorkerApi, PanelRequestContext } from 'orca/worker'
 import { pickLocale, setLocale, t } from '../shared/i18n.ts'
-import type { ActionResult, DiffTabState, NoteImage, NoteResult, RepoResult, RevealResult, ReviewNote, SelectionFile } from '../shared/protocol.ts'
-import { noteFileIndex, PLACE_FILES, stateOf, unsentOf, waitingFor } from '../shared/notes.ts'
+import type { ActionResult, DiffTabState, HeadReview, NoteImage, NoteResult, RepoResult, RevealResult, ReviewNote, SelectionFile } from '../shared/protocol.ts'
+import { draftCoordinates, MAX_DRAFTS, MAX_IMAGES, noteFileIndex, PLACE_FILES, stateOf, unsentOf, waitingFor } from '../shared/notes.ts'
 import { answerImages, attachImage, checkImages, dropImages, putImage, readImage, sweepImages } from './images.ts'
 import { checkRewrite, runAction } from './actions.ts'
 import { checkBackup, checkReset, deleteBackup, runGuarded } from './backup.ts'
@@ -16,11 +16,12 @@ import { createGit, GitError, type Git } from './git.ts'
 import { readDetails, readLogPage, readRefs, selectionDepth } from './log.ts'
 import { resolveRepo, toplevel } from './repo.ts'
 import { takeReveal } from './reveal.ts'
+import { readHeadReview as currentReview, reviewFilesBetween, reviewPage } from './headReview.ts'
 import { readFileDiff } from './diff.ts'
 import { readRangeDiff, readSelectionFiles } from './selection.ts'
 import { findNoteCommit } from './noteCommit.ts'
-import { outdatedAtHead, placeNotes, setPlaceLog, type Hunk } from './notePlace.ts'
-import { addNote, agentKey, deleteNotes, diffKey, editMessage, fitList, listNotes, markSent, markUnsent, pendingRoots, removeMessage, replyNote, resendNote, resolveNote, setAnswers, setNotesLog } from './notes.ts'
+import { outdatedAtHead, placeNotes, reviewThreads, reviewAnchor, legacyOwner, setPlaceLog, type Hunk } from './notePlace.ts'
+import { addNote, agentKey, checkDraft, includeNote, deleteNotes, diffKey, editMessage, fitList, listNotes, markSent, markUnsent, pendingRoots, removeMessage, replyNote, resendNote, resolveNote, setAnswers, setNotesLog } from './notes.ts'
 import { promptRefusal, readAnswers, removeReview, reviewPaths, reviewPrompt, writeReview } from './review.ts'
 import { browseSkills, checkSkills, listSkills, saveSkills, skillPathAbs, skillsForReview } from './skills.ts'
 import { createPatch } from './patch.ts'
@@ -37,6 +38,35 @@ const watchedBy = new Map<string, string>()
 type DiffKept = DiffTabState & { hashes: string[] }
 /** What each repository's Diff tab shows; the tab reads it when it starts and on `diff.show`. */
 const diffStates = new Map<string, DiffKept>()
+const reviewPages = new Map<string, { id: string; snapshot: HeadReview }>()
+interface ReviewTarget {
+  path?: string
+  historical?: string
+  historicalFrom?: string
+  reveal?: string
+  list?: true
+}
+interface SavedReviewTarget extends ReviewTarget {
+  branch: string
+  head: string
+  from: string
+  open: string
+}
+const reviewTabs = new Map<string, { state: DiffTabState; target: SavedReviewTarget }>()
+const reviewJobs = new Map<string, Promise<unknown>>()
+
+// A background refresh, a click and a mode change can reach the worker together. Publish them in request order.
+function inDiffOrder<T>(root: string, work: () => Promise<T>): Promise<T> {
+  const running = (reviewJobs.get(root) ?? Promise.resolve()).then(work, work)
+  reviewJobs.set(root, running)
+  const clear = () => { if (reviewJobs.get(root) === running) reviewJobs.delete(root) }
+  void running.then(clear, clear)
+  return running
+}
+
+const isReviewMode = async (root: unknown) => typeof root === 'string' && await orcaApi.storage.get('mode:' + diffKey(root)) === true
+const reviewTabKey = (root: string, branch: string) => 'review:' + diffKey(root + '\0' + branch)
+
 /** Roots with a request running that changes the repository. */
 const changing = new Set<string>()
 /** Roots with a `notes.send` running: a second one at once would start a second agent. */
@@ -261,10 +291,118 @@ async function restoreDiff(root: unknown): Promise<DiffKept | null> {
   return state
 }
 
+interface ReviewOpen {
+  target?: ReviewTarget
+  historyFiles?: SelectionFile[]
+  expected?: { branch?: string; head?: string; from?: string | null }
+  focus?: boolean
+  post?: boolean
+}
+
+/** Rebuild the already shown review around its file. Only an explicit open may create or focus an editor. */
+async function syncReviewTab(root: string, options: ReviewOpen = {}): Promise<{ ok: boolean; reason?: string }> {
+  if (!(await isReviewMode(root))) return { ok: false, reason: t('reviewModeOff') }
+  const previous = reviewTabs.get(root)
+  const lastBranch = previous?.target.branch ?? await orcaApi.storage.get('tab:' + diffKey(root))
+  let manualPath: string | undefined
+  if (!options.target && typeof lastBranch !== 'string') {
+    const manual = diffStates.get(root) ?? await restoreDiff(root)
+    if (!manual) return { ok: false }
+    manualPath = manual.files[manual.index].path
+  }
+  const git = await gitFor(root)
+  let snapshot: HeadReview | undefined
+  let reason: string | undefined
+  try {
+    snapshot = await currentReview(git)
+  } catch (error) {
+    reason = errorText(error)
+  }
+  const branch = snapshot?.branch ?? (typeof lastBranch === 'string' ? lastBranch : '')
+  const head = snapshot?.head ?? ''
+  const from = snapshot?.from ?? ''
+  const expected = options.expected
+  if (snapshot && expected && ((expected.branch !== undefined && expected.branch !== branch) ||
+      (expected.head !== undefined && expected.head !== head) || (expected.from !== undefined && expected.from !== from))) {
+    return { ok: false, reason: t('reviewRangeChanged') }
+  }
+  if (!options.target && previous && previous.target.branch === branch && previous.target.head === head &&
+      previous.target.from === from && (!reason || reason === previous.state.reason)) return { ok: true }
+  const saved = previous?.target.branch === branch ? previous.target
+    : await orcaApi.storage.get(reviewTabKey(root, branch)) as SavedReviewTarget | null
+  let target: ReviewTarget | undefined = options.target ?? saved ?? undefined
+  if (!target) {
+    const last = previous?.target ?? (typeof lastBranch === 'string' && lastBranch !== branch
+      ? await orcaApi.storage.get(reviewTabKey(root, lastBranch)) as SavedReviewTarget | null : null)
+    const path = manualPath ?? last?.path
+    target = path ? { path } : {}
+  }
+  let files = snapshot?.files ?? []
+  if (snapshot && target.historical) {
+    try {
+      files = options.historyFiles ?? (target.historicalFrom
+        ? await reviewFilesBetween(git, target.historicalFrom, target.historical)
+        : orderedFiles(buildFileTree(await readSelectionFiles(git, [target.historical]))))
+    } catch (error) {
+      reason = errorText(error)
+      files = []
+    }
+  }
+  const path = target.path
+  let index = path ? files.findIndex(file => file.path === path) : 0
+  if (index < 0 && path) index = files.findIndex(file => file.oldPath === path)
+  if (index < 0) {
+    reason ??= t('reviewFileGone', { path: path! })
+    files = []
+  }
+  const { first, count } = files.length ? fitWindow(files, index) : { first: 0, count: 0 }
+  const open = !options.target && !previous && saved?.head === head && saved?.from === from ? saved.open : randomBytes(6).toString('hex')
+  const state: DiffTabState = {
+    root, review: true, branch, head, open, files: files.slice(first, first + count), index: files.length ? index - first : 0,
+    ...(target.reveal ? { reveal: target.reveal } : {}), ...(target.historical ? { historical: true } : {}),
+    ...(target.list ? { list: true } : {}), ...(reason ? { reason } : {})
+  }
+  const savedTarget = { ...target, ...(path && files[index] ? { path: files[index].path } : {}), branch, head, from, open }
+  // New windows read diff.state as soon as editor.open mounts the frame.
+  const tab = options.focus ? await diffTab(root) : undefined
+  if (tab && 'reason' in tab) return { ok: false, reason: tab.reason }
+  reviewTabs.set(root, { state, target: savedTarget })
+  if (tab) {
+    try { await orcaApi.host.call('editor.open', tab) } catch (error) {
+      if (previous) reviewTabs.set(root, previous)
+      else reviewTabs.delete(root)
+      throw error
+    }
+  }
+  await keepReviewTarget(root, savedTarget)
+  if (options.post !== false) orcaApi.panels.post('diff.show', { root })
+  return { ok: true }
+}
+
+async function keepReviewTarget(root: string, target: SavedReviewTarget): Promise<void> {
+  try {
+    await orcaApi.storage.set(reviewTabKey(root, target.branch), { ...target })
+    await orcaApi.storage.set('tab:' + diffKey(root), target.branch)
+  } catch (error) {
+    orcaApi.log(`Review Diff tab not kept for ${root}: ${errorText(error)}`)
+  }
+}
+
+async function visibleDiff(root: string): Promise<DiffTabState | null> {
+  if (await isReviewMode(root)) {
+    if (!reviewTabs.has(root)) await syncReviewTab(root, { post: false })
+    return reviewTabs.get(root)?.state ?? null
+  }
+  const kept = diffStates.get(root) ?? await restoreDiff(root)
+  if (!kept) return null
+  const { hashes, ...state } = kept
+  return state
+}
+
 /** Brings the Diff tab of `root` forward as it is: no new state, no `diff.show`, so it keeps its scroll. */
 async function focusDiff({ root }: { root: string }): Promise<{ ok: boolean; reason?: string }> {
   // A worker Orca has restarted keeps the tab in the storage only.
-  if (!diffStates.has(root) && !(await restoreDiff(root))) return { ok: false }
+  if (!(await visibleDiff(root))) return { ok: false }
   const tab = await diffTab(root)
   if ('reason' in tab) return { ok: false, reason: tab.reason }
   await orcaApi.host.call('editor.open', tab)
@@ -274,6 +412,9 @@ async function focusDiff({ root }: { root: string }): Promise<{ ok: boolean; rea
 export default function activate(orca: OrcaWorkerApi): void {
   // A worker Orca restarts begins with nothing in memory; the tests mount it again in the same process.
   diffStates.clear()
+  reviewTabs.clear()
+  reviewPages.clear()
+  reviewJobs.clear()
   setNotesLog((line) => orca.log(line))
   setPlaceLog((line) => orca.log(line))
   orcaApi = orca
@@ -318,7 +459,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!watchers.has(root)) {
       watchers.set(
         root,
-        watchRepo(git, root, () => orca.panels.post('repo.changed', { root })).catch(() => null)
+        watchRepo(git, root, () => {
+          orca.panels.post('repo.changed', { root })
+          void inDiffOrder(root, () => syncReviewTab(root)).catch(error => orca.log(errorText(error)))
+        }).catch(() => null)
       )
     }
     return { ok: (await watchers.get(root)) !== null }
@@ -421,36 +565,102 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   })
 
+  handle('review.mode', ({ root, active }) => inDiffOrder(root, async () => {
+    await gitFor(root)
+    if (typeof active !== 'boolean') return { active: await isReviewMode(root) }
+    if (active !== await isReviewMode(root)) {
+      await orca.storage.set('mode:' + diffKey(root), active)
+      reviewTabs.delete(root)
+      if (active) await syncReviewTab(root, { post: false })
+      orca.panels.post('diff.show', { root })
+    }
+    return { active }
+  }))
+
+  handle('review.snapshot', async ({ root, cursor }) => {
+    if (cursor) {
+      const page = reviewPages.get(root)
+      if (!page || page.id !== cursor.id) throw new Error(t('reviewRangeChanged'))
+      return reviewPage(page.snapshot, page.id, cursor)
+    }
+    return inDiffOrder(root, async () => {
+      const snapshot = await currentReview(await gitFor(root))
+      const cached = reviewPages.get(root)
+      const id = cached?.snapshot === snapshot ? cached.id : randomBytes(6).toString('hex')
+      reviewPages.set(root, { id, snapshot })
+      return reviewPage(snapshot, id)
+    })
+  })
+
+  handle('review.diffOpen', ({ root, path, from, to, note, branch }) => inDiffOrder(root, async () => {
+    if (path !== undefined && typeof path !== 'string') return { ok: false, reason: t('diffInvalid') }
+    const reveal = typeof note === 'string' && /^[0-9a-f]{12}$/.test(note) ? note : undefined
+    return syncReviewTab(root, { target: { ...(path ? { path } : { list: true }), ...(reveal ? { reveal } : {}) }, expected: { branch, from, head: to }, focus: true })
+  }))
+
+  handle('review.diffRefresh', ({ root, head, from, branch }) =>
+    inDiffOrder(root, () => syncReviewTab(root, { expected: { head, from, branch } })))
+
   handle('diff.open', openDiff)
 
   handle('diff.focus', focusDiff)
 
   // Every read has the note to reveal, with the same `open`: the tab reveals it once per `open` (it may read twice, when it starts and on `diff.show`).
   handle('diff.state', async ({ root }) => {
-    const kept = diffStates.get(root) ?? (await restoreDiff(root))
-    if (!kept) return null
-    const { hashes, ...state } = kept
-    return state
+    if (!(await isReviewMode(root)) || reviewTabs.has(root)) return visibleDiff(root)
+    return inDiffOrder(root, () => visibleDiff(root))
   })
 
   // Another file of the tab: the note to reveal goes, the opening stays.
-  handle('diff.index', async ({ root, index }) => {
+  handle('diff.index', ({ root, index, open }) => inDiffOrder(root, async () => {
+    if (await isReviewMode(root)) {
+      const state = await visibleDiff(root)
+      if (!state || (open && open !== state.open) || !Number.isInteger(index) || !state.files[index]) return { ok: false }
+      const { reveal, list, ...target } = reviewTabs.get(root)!.target
+      const kept = { ...target, path: state.files[index].path }
+      const { reveal: oldReveal, list: oldList, ...shown } = state
+      reviewTabs.set(root, { state: { ...shown, index }, target: kept })
+      await keepReviewTarget(root, kept)
+      orca.panels.post('diff.current', { root, path: kept.path })
+      return { ok: true }
+    }
     // A worker Orca has restarted keeps the tab in the storage only.
     // shortcut: over 900 000 bytes of files, the restored window may start elsewhere than the tab's, so `index` may name another file; keep the window's start in the storage if that matters.
     const state = diffStates.get(root) ?? (await restoreDiff(root))
-    if (!state || !Number.isInteger(index) || index < 0 || index >= state.files.length) return { ok: false }
+    if (!state || (open && open !== state.open) || !Number.isInteger(index) || index < 0 || index >= state.files.length) return { ok: false }
     diffStates.set(root, { root, files: state.files, index, open: state.open, hashes: state.hashes })
     orca.panels.post('diff.current', { root, path: state.files[index].path })
     await keepDiff(root)
     return { ok: true }
-  })
+  }))
+
+  // An upload can precede the frame's first draft-index write. Protect that copy until the index
+  // or a saved message takes ownership; abandoned uploads age out with other unattached files.
+  const uploads = new Map<string, Map<string, number>>()
+  const recentUploads = (root: string) => {
+    const pending = uploads.get(root) ?? new Map<string, number>()
+    for (const [id, until] of pending) if (until <= Date.now()) pending.delete(id)
+    return pending
+  }
+  const uploaded = <T extends {ok: true; image?: NoteImage} | {ok: false}>(root: string, result: T): T => {
+    if (result.ok && result.image) {
+      const pending = recentUploads(root)
+      pending.set(result.image.id, Date.now() + 86400000)
+      uploads.set(root, pending)
+    }
+    return result
+  }
 
   /** Removes the files of `images` that no message of a note of `root` uses any more, and the unused files older than a day. Best effort: never throws. */
   const dropFiles = async (root: string, images: (NoteImage[] | undefined)[]): Promise<void> => {
     try {
       const notes = await listNotes(orca.storage, root)
-      dropImages(root, images.flatMap((list) => (list ?? []).map((i) => i.id)), notes)
-      sweepImages(root, notes, Date.now())
+      // Until a Diff frame imports its 0.8 drafts, any saved image may still belong to the editor.
+      const drafts = await orca.storage.get(diffKey(root) + ':draftImages')
+      if (!Array.isArray(drafts) || !drafts.every(id => typeof id === 'string')) return
+      const kept = [...drafts, ...recentUploads(root).keys()]
+      dropImages(root, images.flatMap(list => list ?? []).map(i => i.id).filter(id => !kept.includes(id)), notes)
+      sweepImages(root, notes, Date.now(), kept)
     } catch (error) {
       orca.log(`images not removed for ${root}: ${errorText(error)}`)
     }
@@ -492,9 +702,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   })
 
-  handle('notes.list', async ({ root }) => {
-    const git = await gitFor(root)
-    const key = git.root
+  const ingestWarning = async (key: string) => {
     let warning = ''
     try {
       await ingest(key)
@@ -503,6 +711,70 @@ export default function activate(orca: OrcaWorkerApi): void {
       // Most likely the stored value would pass Orca's 262144 bytes: the user has to know, and can free space.
       warning = t('notesAnswersFailed', { error: errorText(error) })
     }
+    return warning
+  }
+
+  const checkedReview = async (git: Git, branch?: string, head?: string, from?: string) => {
+    if (!await isReviewMode(git.root)) throw new Error(t('reviewRangeChanged'))
+    const snapshot = await currentReview(git)
+    if ((head !== undefined && snapshot.head !== head) || (branch !== undefined && snapshot.branch !== branch) || (from !== undefined && snapshot.from !== from)) throw new Error(t('reviewRangeChanged'))
+    return snapshot
+  }
+
+  handle('notes.review', async ({ root, branch, head }) => {
+    const git = await gitFor(root)
+    const review = await checkedReview(git, branch, head)
+    let warning = await ingestWarning(git.root)
+    const { notes, legacy } = await reviewThreads(git, await listNotes(orca.storage, git.root), review, blobPairs)
+    const kept = fitList([...notes, ...legacy])
+    if (kept.cut) warning = [warning, t('notesCut', { count: kept.cut })].filter(Boolean).join(' ')
+    const ids = new Set(kept.notes.map(n => n.id))
+    return { notes: notes.filter(n => ids.has(n.id)), legacy: legacy.filter(n => ids.has(n.id)), warning }
+  })
+
+  handle('notes.include', async ({ root, branch, head, id }) => {
+    const git = await gitFor(root)
+    const review = await checkedReview(git, branch, head)
+    const { legacy } = await reviewThreads(git, (await listNotes(orca.storage, git.root)).filter(n => n.id === id), review, blobPairs)
+    if (!legacy.length) return { ok: false, reason: t('noteInvalid') }
+    return told(git.root, await includeNote(orca.storage, git.root, id, review.branch))
+  })
+
+  handle('drafts.place', async ({ root, branch, head, anchors }) => {
+    const git = await gitFor(root)
+    const review = await checkedReview(git, branch, head)
+    if (!Array.isArray(anchors) || anchors.length > MAX_DRAFTS) throw new Error(t('noteInvalid'))
+    return Promise.all(anchors.map(async (d) => {
+      const anchor = checkDraft({ ...d.anchor, quote: '', body: 'draft' })
+      if (!anchor) return {}
+      const owner = d.branch ?? await legacyOwner(git, anchor.rev)
+      if (!owner || !d.branch && owner === review.branch && !review.hashes.includes(anchor.rev)) return {}
+      if (owner !== review.branch) return { branch: owner }
+      const at = await reviewAnchor(git, anchor, review.files, blobPairs)
+      const file = at && review.files.find(f => f.path === at.reviewPath)
+      return { branch: owner, ...(at && file ? { at: { ...draftCoordinates(anchor), start: at.start, end: at.end, path: anchor.side === 'old' ? file.oldPath ?? file.path : file.path, rev: anchor.side === 'old' ? file.from : file.to, blob: anchor.side === 'old' ? file.oldBlob : file.newBlob }, path: file.path } : {}) }
+    }))
+  })
+
+  handle('drafts.paths', async ({ root, branch, paths, images }) => {
+    const git = await gitFor(root)
+    const key = diffKey(git.root) + ':drafts:' + branch
+    if (paths === undefined) return (await orca.storage.get(key)) ?? []
+    if (!Array.isArray(paths) || paths.length > MAX_DRAFTS + 1 || !paths.every(p => typeof p === 'string' && p.length <= 4096)) throw new Error(t('noteInvalid'))
+    if (images !== undefined) {
+      if (!Array.isArray(images) || images.length > (MAX_DRAFTS + 1) * MAX_IMAGES || !images.every(i => typeof i === 'string' && /^[0-9a-f]{12}\.(png|jpg|gif|webp)$/.test(i))) throw new Error(t('noteInvalid'))
+      await orca.storage.set(diffKey(git.root) + ':draftImages', images)
+      for (const id of images) uploads.get(git.root)?.delete(id)
+    }
+    await orca.storage.set(key, paths)
+    orca.panels.post('drafts.changed', { root })
+    return paths
+  })
+
+  handle('notes.list', async ({ root }) => {
+    const git = await gitFor(root)
+    const key = git.root
+    let warning = await ingestWarning(key)
     const all = await listNotes(orca.storage, key)
     const outdated = await outdatedAtHead(git, all, blobPairs)
     // Copies: the mark holds for HEAD as it is now, and is never stored.
@@ -512,20 +784,30 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   // A note written in a commit the tab does not show: the tab opens the commit whose own diff shows it, and the panel selects that commit.
-  handle('notes.open', async ({ root, id }) => {
+  handle('notes.open', ({ root, id }) => inDiffOrder(root, async () => {
     const git = await gitFor(root)
     const key = git.root
     const note = (await listNotes(orca.storage, key)).find((n) => n.id === id)
     if (!note) return { ok: false, reason: t('noteGone') }
-    const hash = await findNoteCommit(git, note)
+    const inReview = await isReviewMode(key)
+    if (inReview) {
+      const visible = await reviewThreads(git, [note], await currentReview(git), blobPairs)
+      if (!visible.notes.length && !visible.legacy.length) return { ok: false, reason: t('noteGone') }
+    }
+    const range = inReview ? note.range : undefined
+    const hash = range?.to ?? await findNoteCommit(git, note)
     if (!hash) return { ok: false, reason: t('noteCommitMissing') }
-    const files = orderedFiles(buildFileTree(await readSelectionFiles(git, [hash])))
+    const files = range ? await reviewFilesBetween(git, range.from, range.to)
+      : orderedFiles(buildFileTree(await readSelectionFiles(git, [hash])))
     const index = noteFileIndex(files, note, -1)
     if (index < 0) return { ok: false, reason: t('noteFileMissing') }
+    if (inReview) {
+      return syncReviewTab(key, { target: { historical: hash, ...(range ? { historicalFrom: range.from } : {}), path: files[index].path, reveal: note.id }, historyFiles: files, focus: true })
+    }
     const shown = await showDiff(key, [hash], files, index, note.id)
     if (shown.ok) orca.panels.post('commit.reveal', { root: key, hash, path: files[index].path })
     return shown
-  })
+  }))
 
   // The notes of other versions of the frame's files, carried or outdated. The frame sends only files whose path a note has,
   // at most PLACE_FILES a request.
@@ -543,8 +825,11 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   /** Tells the panels when a change of the notes of `root` went through. */
-  const told = (root: string, result: NoteResult): NoteResult => {
-    if (result.ok) orca.panels.post('notes.changed', { root })
+  const told = (root: string, result: NoteResult, images: NoteImage[] = []): NoteResult => {
+    if (result.ok) {
+      for (const image of images) uploads.get(root)?.delete(image.id)
+      orca.panels.post('notes.changed', { root })
+    }
     return result
   }
 
@@ -555,28 +840,47 @@ export default function activate(orca: OrcaWorkerApi): void {
     return checked
   }
 
-  handle('notes.add', async ({ root, draft }) => {
+  handle('notes.add', async ({ root, draft, branch, head }) => {
     const git = await gitFor(root)
     const key = git.root
     const checked = await withImages(git, draft?.images)
     if (!checked.ok) return checked
-    return told(key, await addNote(orca.storage, key, { ...draft, images: checked.images }))
+    try {
+      const review = await checkedReview(git, branch, head)
+      const anchor = checkDraft(draft)
+      const file = anchor && review.files.find(f => anchor.side === 'new'
+        ? f.path === anchor.path && f.newBlob === anchor.blob && f.to === anchor.rev
+        : (f.oldPath ?? f.path) === anchor.path && f.oldBlob === anchor.blob && f.from === anchor.rev)
+      if (!file) return { ok: false, reason: t('reviewRangeChanged') }
+      return told(key, await addNote(orca.storage, key, { ...draft, oldTarget: draft.side === 'old' ? file.newBlob ?? null : undefined, images: checked.images }, Date.now(), review.branch, { from: review.from, to: review.head }), checked.images)
+    } catch (error) { return { ok: false, reason: errorText(error) } }
   })
 
-  handle('notes.reply', async ({ root, id, body, images }) => {
+  const noteAction = (name: string, run: (input: any) => Promise<NoteResult>) => handle(name, async input => {
+    try {
+      const git = await gitFor(input.root)
+      const review = await checkedReview(git, input.branch, input.head)
+      const [note] = (await listNotes(orca.storage, git.root)).filter(n => n.id === input.id)
+      if (!note) return { ok: false, reason: t('noteMissing') }
+      if (note.branch !== review.branch && (note.branch || !(await reviewThreads(git, [note], review, blobPairs)).notes.length)) return { ok: false, reason: t('reviewRangeChanged') }
+      return await run(input)
+    } catch (error) { return { ok: false, reason: errorText(error) } }
+  })
+
+  noteAction('notes.reply', async ({ root, id, body, images }) => {
     const git = await gitFor(root)
     const key = git.root
     const checked = await withImages(git, images)
     if (!checked.ok) return checked
-    return told(key, await replyNote(orca.storage, key, id, body, checked.images))
+    return told(key, await replyNote(orca.storage, key, id, body, checked.images), checked.images)
   })
 
-  handle('notes.edit', async ({ root, id, message, body }) => {
+  noteAction('notes.edit', async ({ root, id, message, body }) => {
     const key = (await gitFor(root)).root
     return told(key, await editMessage(orca.storage, key, id, message, body))
   })
 
-  handle('notes.resolve', async ({ root, id, resolved }) => {
+  noteAction('notes.resolve', async ({ root, id, resolved }) => {
     const key = (await gitFor(root)).root
     return told(key, await resolveNote(orca.storage, key, id, resolved))
   })
@@ -587,7 +891,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     for (const review of new Set(reviews)) if (review && !left.has(review)) removeReview(root, review)
   }
 
-  handle('notes.resend', async ({ root, id }) => {
+  noteAction('notes.resend', async ({ root, id }) => {
     const key = (await gitFor(root)).root
     const note = (await listNotes(orca.storage, key)).find((n) => n.id === id)
     const before = note && waitingFor(note)
@@ -597,7 +901,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     return told(key, result)
   })
 
-  handle('notes.remove', async ({ root, id, message }) => {
+  noteAction('notes.remove', async ({ root, id, message }) => {
     const key = (await gitFor(root)).root
     const gone = (await listNotes(orca.storage, key)).find((n) => n.id === id)?.messages.find((m) => m.id === message)
     const result = await removeMessage(orca.storage, key, id, message)
@@ -608,12 +912,16 @@ export default function activate(orca: OrcaWorkerApi): void {
     return told(key, result)
   })
 
-  handle('notes.delete', async ({ root, ids, all }) => {
-    const key = (await gitFor(root)).root
+  handle('notes.delete', async ({ root, ids, all, branch, head }) => {
+    const git = await gitFor(root)
+    const key = git.root
     let gone: ReviewNote[]
     try {
       // All: the threads a cut list did not show go too.
-      gone = await deleteNotes(orca.storage, key, all === true ? 'all' : ids)
+      const review = await checkedReview(git, branch, head)
+      const candidates = (await listNotes(orca.storage, key)).filter(n => all === true || (Array.isArray(ids) && ids.includes(n.id)))
+      const scope = await reviewThreads(git, candidates, review, blobPairs)
+      gone = await deleteNotes(orca.storage, key, [...scope.notes, ...(all === true ? [] : scope.legacy)].map(n => n.id))
     } catch (error) {
       return { ok: false, reason: t('notesSaveFailed', { error: errorText(error) }) }
     }
@@ -659,9 +967,10 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   /** Writes the review folder, marks the notes sent, then starts a new agent of the kind `agent` names, or, without one, types the prompt into the earlier agent's terminal when it is free; a failed delivery takes the mark off again. */
-  const sendNotes = async (git: Git, key: string, ids: unknown, agent: unknown): Promise<{ ok: true; review: string; to: 'same' | 'new' } | { ok: false; reason: string }> => {
+  const sendNotes = async (git: Git, key: string, ids: unknown, agent: unknown, branch: string | undefined, head: string | undefined, allowOutdated: boolean): Promise<{ ok: true; review: string; to: 'same' | 'new' } | { ok: false; reason: string }> => {
     // Not resolved, not waiting for an answer (one send at a time per thread), with text not sent.
     const unsentNotes = async () => (await listNotes(orca.storage, key)).filter((n) => Array.isArray(ids) && ids.includes(n.id) && stateOf(n) === 'unsent')
+    const reviewed = await checkedReview(git, branch, head)
     if (!(await unsentNotes()).length) return { ok: false, reason: t('reviewNothing') }
     // A named kind always starts a new agent; none (absent or null) means the earlier one, whose terminal takes only a prompt that can be typed.
     const named = agent !== undefined && agent !== null
@@ -680,9 +989,17 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     // Before the threads are read: git takes a while, and an edit saved meanwhile would be marked sent with text the notes file
     // does not have. A note's lines, side and blob never change, so the threads read below get the same marks.
-    const outdated = await outdatedAtHead(git, (await listNotes(orca.storage, key)).filter((n) => Array.isArray(ids) && ids.includes(n.id)), blobPairs)
+    const projection = await reviewThreads(git, await unsentNotes(), reviewed, blobPairs)
+    const outdated = new Set(projection.notes.filter(n => n.outdated).map(n => n.id))
+    const eligible = new Map(projection.notes.filter(n => !n.outdated || allowOutdated).map(n => [n.id, n]))
+    await checkedReview(git, reviewed.branch, reviewed.head, reviewed.from)
     // The threads and their NEW messages as they are now, after the waits above: what the notes file says is what gets marked.
-    const notes = await unsentNotes()
+    const notes = (await unsentNotes()).flatMap(n => {
+      const at = eligible.get(n.id)
+      if (!at) return []
+      const file = !at.outdated && reviewed.files.find(f => f.path === at.reviewPath)
+      return [file ? { ...n, path: n.side === 'old' ? file.oldPath ?? file.path : file.path, start: at.start, end: at.end, blob: (n.side === 'old' ? file.oldBlob : file.newBlob)!, rev: (n.side === 'old' ? file.from : file.to)! } : n]
+    })
     if (!notes.length) return { ok: false, reason: t('reviewNothing') }
     const review = randomBytes(6).toString('hex')
     const made = writeReview(key, review, notes, skills, outdated)
@@ -705,6 +1022,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     let terminalId = ''
     let notFree = false
     try {
+      await checkedReview(git, reviewed.branch, reviewed.head, reviewed.from)
       if (same) {
         // Checked as late as possible: the agent may have been given work since the menu opened.
         if (!(await isFree(same))) {
@@ -740,13 +1058,15 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { ok: true, review, to: same ? 'same' : 'new' }
   }
 
-  handle('notes.send', async ({ root, ids, agent }) => {
+  handle('notes.send', async ({ root, ids, agent, branch, head, outdated }) => {
     const git = await gitFor(root)
     const key = git.root
     if (sending.has(key)) return { ok: false, reason: t('reviewBusy') }
     sending.add(key)
     try {
-      return await sendNotes(git, key, ids, agent)
+      return await sendNotes(git, key, ids, agent, branch, head, outdated === true && Array.isArray(ids) && ids.length === 1)
+    } catch (error) {
+      return { ok: false, reason: errorText(error) }
     } finally {
       sending.delete(key)
     }
@@ -768,14 +1088,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     const git = await gitFor(root)
     // Before the file exists, so it never shows in git status.
     if (last === true) await exclude(git, git.root, '.orca-git-log/')
-    return putImage(git.root, { upload, index, last, data, name })
+    return uploaded(git.root, putImage(git.root, { upload, index, last, data, name }))
   })
 
   handle('images.attach', async ({ root, path }) => {
     const git = await gitFor(root)
     if (typeof path !== 'string' || !path.trim() || /[\x00-\x1f\x7f]/.test(path)) return { ok: false, reason: t('imageMissing', { path: String(path).slice(0, 200) }) }
     await exclude(git, git.root, '.orca-git-log/')
-    return attachImage(git.root, skillPathAbs(path.trim(), git.root))
+    return uploaded(git.root, attachImage(git.root, skillPathAbs(path.trim(), git.root)))
   })
 
   handle('images.browse', async ({ root, dir }) => browseSkills(typeof dir === 'string' ? dir : '', (await gitFor(root)).root, (name) => /\.(png|jpe?g|gif|webp)$/i.test(name)))

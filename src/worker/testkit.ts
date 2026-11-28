@@ -74,3 +74,15 @@ export function memory(): NoteStore {
     delete: async (key) => { map.delete(key) }
   }
 }
+
+/** Enable a local review against an earlier commit in this temporary repository. */
+export async function enableReview(worker: { request(name: 'review.mode', args: {root: string; active: boolean}): Promise<unknown> }, root: string, base = 'HEAD~2'): Promise<void> {
+  sh(root, 'update-ref', 'refs/remotes/origin/main', sh(root, 'rev-parse', base))
+  sh(root, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+  await worker.request('review.mode', {root, active: true})
+}
+
+export function reviewDraft(root: string, over: Partial<NoteDraft> = {}): NoteDraft {
+  return draft({path:'three.txt', rev:sh(root,'rev-parse','HEAD'), blob:sh(root,'rev-parse','HEAD:three.txt'),
+    start:{line:1,col:0}, end:{line:1,col:1}, quote:'t', ...over})
+}

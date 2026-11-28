@@ -10,7 +10,7 @@ import { lastAnswer, stateOf } from '../shared/notes.ts'
 import type { NoteMessage, NoteReply, ReviewNote } from '../shared/protocol.ts'
 import { agentKey, noteKey, notesKey } from './notes.ts'
 import { skillsKey } from './skills.ts'
-import { draft, fixture, host, refusingStorage } from './testkit.ts'
+import { enableReview, reviewDraft, draft, fixture, host, refusingStorage } from './testkit.ts'
 
 const user: NoteMessage = { id: 'mmmmmmmmmmmm', author: 'user', body: 'why?', at: 1 }
 const sentUser: NoteMessage = { ...user, review: 'bbbbbbbbbbbb', sentAt: 1 }
@@ -226,8 +226,10 @@ test('the agent event brings the answer in', async () => {
   const root = fixture()
   const h = host(root, { 'agent.launch': { terminalId: 't-1' } })
   const worker = await mountWorker(main, { host: h, events: ['agent.status.changed'] })
-  const { note: added } = (await worker.request('notes.add', { root, draft: draft() })) as any
+  await enableReview(worker, root)
+  const { note: added } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
   const sent = (await worker.request('notes.send', { root, ids: [added.id], agent: 'claude' })) as any
+  await worker.request('review.mode', {root, active:false})
   answerFile(root, sent.review, added.id, 'verdict: refuted\nfixed: no\n\nIt is right as it is.')
   await worker.emit('agent.status.changed', status)
   assert.deepEqual(worker.posts.slice(-1), [{ event: 'notes.changed', payload: { root } }])
@@ -241,10 +243,12 @@ test('a new worker picks up the answer', async () => {
   const root = fixture()
   const first = host(root, { 'agent.launch': { terminalId: 't-1' } })
   const one = await mountWorker(main, { host: first })
-  const { note: added } = (await one.request('notes.add', { root, draft: draft() })) as any
+  await enableReview(one, root)
+  const { note: added } = (await one.request('notes.add', { root, draft: reviewDraft(root) })) as any
   const sent = (await one.request('notes.send', { root, ids: [added.id], agent: 'claude' })) as any
   const second = host(root, undefined, first.data().storage as any)
   const two = await mountWorker(main, { host: second, events: ['agent.status.changed'] })
+  await enableReview(two, root)
   answerFile(root, sent.review, added.id, 'verdict: confirmed\nfixed: yes\n\nDone.')
   await two.emit('agent.status.changed', status)
   assert.equal(lastAnswer(((await two.request('notes.list', { root })) as any).notes[0])?.fixed, true)
@@ -255,11 +259,13 @@ test('one root whose answers cannot be read does not stop the others', async () 
   const root = fixture()
   const first = host(root, { 'agent.launch': { terminalId: 't-1' } })
   const one = await mountWorker(main, { host: first })
-  const { note: added } = (await one.request('notes.add', { root, draft: draft() })) as any
+  await enableReview(one, root)
+  const { note: added } = (await one.request('notes.add', { root, draft: reviewDraft(root) })) as any
   const sent = (await one.request('notes.send', { root, ids: [added.id], agent: 'claude' })) as any
   const bad = '/nowhere/bad'
   const storage: any = { ...first.data().storage, [notesKey(bad)]: { root: bad, ids: ['aaaaaaaaaaaa'] }, [noteKey(bad, 'aaaaaaaaaaaa')]: { id: 'aaaaaaaaaaaa', messages: [null] }, pending: [bad, root] }
   const two = await mountWorker(main, { host: host(root, undefined, storage), events: ['agent.status.changed'] })
+  await enableReview(two, root)
   answerFile(root, sent.review, added.id, 'verdict: confirmed\n\nDone.')
   await two.emit('agent.status.changed', status)
   assert.deepEqual(two.posts.slice(-1), [{ event: 'notes.changed', payload: { root } }])
@@ -271,7 +277,8 @@ test('the list itself picks up an answer', async () => {
   const root = fixture()
   const h = host(root, { 'agent.launch': { terminalId: 't-1' } })
   const worker = await mountWorker(main, { host: h })
-  const { note: added } = (await worker.request('notes.add', { root, draft: draft() })) as any
+  await enableReview(worker, root)
+  const { note: added } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
   const sent = (await worker.request('notes.send', { root, ids: [added.id], agent: 'claude' })) as any
   answerFile(root, sent.review, added.id, 'verdict: unclear\n\nWhich?')
   assert.equal(lastAnswer(((await worker.request('notes.list', { root })) as any).notes[0])?.verdict, 'unclear')
@@ -281,7 +288,8 @@ test('an answer the agent rewrites replaces the stored one; an unchanged one is 
   const root = fixture()
   const h = host(root, { 'agent.launch': { terminalId: 't-1' } })
   const worker = await mountWorker(main, { host: h })
-  const { note: added } = (await worker.request('notes.add', { root, draft: draft() })) as any
+  await enableReview(worker, root)
+  const { note: added } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
   const sent = (await worker.request('notes.send', { root, ids: [added.id], agent: 'claude' })) as any
   const list = async () => (await worker.request('notes.list', { root })) as any
   const answer = (listed: any) => lastAnswer(listed.notes[0])!
@@ -308,7 +316,8 @@ test('answers that cannot be stored come back with the notes as a warning', asyn
   const replied = (key: string, value: any) => key.startsWith('note:') && value.messages.some((m: any) => m.author === 'agent')
   const h = host(root, { 'agent.launch': { terminalId: 't-1' }, ...refusingStorage(replied) })
   const worker = await mountWorker(main, { host: h })
-  const { note: added } = (await worker.request('notes.add', { root, draft: draft() })) as any
+  await enableReview(worker, root)
+  const { note: added } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
   const sent = (await worker.request('notes.send', { root, ids: [added.id], agent: 'claude' })) as any
   answerFile(root, sent.review, added.id, 'verdict: confirmed\n\nDone.')
   const listed = (await worker.request('notes.list', { root })) as any
@@ -322,7 +331,8 @@ test('a delete the store refuses says why', async () => {
   const root = fixture()
   let refuse = false
   const worker = await mountWorker(main, { host: host(root, refusingStorage(() => refuse)) })
-  const { note: added } = (await worker.request('notes.add', { root, draft: draft() })) as any
+  await enableReview(worker, root)
+  const { note: added } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
   refuse = true
   const answer = (await worker.request('notes.delete', { root, ids: [added.id] })) as any
   assert.equal(answer.ok, false)
@@ -333,7 +343,8 @@ test('deleting the last note of a review removes its folder', async () => {
   const root = fixture()
   const h = host(root, { 'agent.launch': { terminalId: 't-1' } })
   const worker = await mountWorker(main, { host: h })
-  const { note: added } = (await worker.request('notes.add', { root, draft: draft() })) as any
+  await enableReview(worker, root)
+  const { note: added } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
   const sent = (await worker.request('notes.send', { root, ids: [added.id], agent: 'claude' })) as any
   await worker.request('notes.delete', { root, ids: [added.id] })
   assert.equal(existsSync(reviewPaths(root, sent.review).dir), false)
@@ -343,7 +354,8 @@ test('sending launches a new agent and marks the notes', async () => {
   const root = fixture()
   const h = host(root, { 'agent.launch': { terminalId: 't-1' } })
   const worker = await mountWorker(main, { host: h })
-  const { note: added } = (await worker.request('notes.add', { root, draft: draft() })) as any
+  await enableReview(worker, root)
+  const { note: added } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
   const posted = worker.posts.length
   const sent = (await worker.request('notes.send', { root, ids: [added.id], agent: 'claude' })) as any
   assert.equal(sent.ok, true)
@@ -362,7 +374,8 @@ test('a launch that fails leaves the notes unsent and no folder', async () => {
   const root = fixture()
   const h = host(root, { 'agent.launch': () => { throw hostError('action_failed', 'no agent') } })
   const worker = await mountWorker(main, { host: h })
-  const { note: added } = (await worker.request('notes.add', { root, draft: draft() })) as any
+  await enableReview(worker, root)
+  const { note: added } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
   const sent = (await worker.request('notes.send', { root, ids: [added.id], agent: 'claude' })) as any
   assert.equal(sent.ok, false)
   const [stored] = ((await worker.request('notes.list', { root })) as any).notes
@@ -376,7 +389,8 @@ test('a sent mark that cannot be saved starts no agent and leaves no folder', as
   const marked = (key: string, value: any) => key.startsWith('note:') && value.messages.some((m: any) => m.sentAt !== undefined)
   const h = host(root, { 'agent.launch': { terminalId: 't-1' }, ...refusingStorage(marked) })
   const worker = await mountWorker(main, { host: h })
-  const { note: added } = (await worker.request('notes.add', { root, draft: draft() })) as any
+  await enableReview(worker, root)
+  const { note: added } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
   const sent = (await worker.request('notes.send', { root, ids: [added.id], agent: 'claude' })) as any
   assert.equal(sent.ok, false)
   assert.match(sent.reason, /262144/)
@@ -389,7 +403,8 @@ test('one send at a time per repository', async () => {
   const root = fixture()
   const h = host(root, { 'agent.launch': { terminalId: 't-1' } })
   const worker = await mountWorker(main, { host: h })
-  const { note: added } = (await worker.request('notes.add', { root, draft: draft() })) as any
+  await enableReview(worker, root)
+  const { note: added } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
   const send = () => worker.request('notes.send', { root, ids: [added.id], agent: 'claude' }) as Promise<any>
   const answers = await Promise.all([send(), send()])
   assert.equal(h.callsOf('agent.launch').length, 1)
@@ -401,8 +416,9 @@ test('send again or a removal drops the folder of the review no message referenc
   const root = fixture()
   const h = host(root, { 'agent.launch': { terminalId: 't-1' } })
   const worker = await mountWorker(main, { host: h })
-  const { note: a } = (await worker.request('notes.add', { root, draft: draft() })) as any
-  const { note: b } = (await worker.request('notes.add', { root, draft: draft() })) as any
+  await enableReview(worker, root)
+  const { note: a } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
+  const { note: b } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
   const sent = (await worker.request('notes.send', { root, ids: [a.id, b.id], agent: 'claude' })) as any
   assert.equal(((await worker.request('notes.resend', { root, id: a.id })) as any).ok, true)
   assert.equal(existsSync(reviewPaths(root, sent.review).dir), true)
@@ -415,8 +431,9 @@ test('a thread that waits for its answer, or is resolved, is not sent', async ()
   const root = fixture()
   const h = host(root, { 'agent.launch': { terminalId: 't-1' } })
   const worker = await mountWorker(main, { host: h })
-  const { note: a } = (await worker.request('notes.add', { root, draft: draft() })) as any
-  const { note: b } = (await worker.request('notes.add', { root, draft: draft() })) as any
+  await enableReview(worker, root)
+  const { note: a } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
+  const { note: b } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
   const send = (id: string) => worker.request('notes.send', { root, ids: [id], agent: 'claude' }) as Promise<any>
   const sent = await send(a.id)
   assert.equal(((await worker.request('notes.reply', { root, id: a.id, body: 'and this?' })) as any).ok, true)
@@ -436,7 +453,8 @@ test('a removed answer does not come back', async () => {
   const root = fixture()
   const h = host(root, { 'agent.launch': { terminalId: 't-1' } })
   const worker = await mountWorker(main, { host: h, events: ['agent.status.changed'] })
-  const { note: added } = (await worker.request('notes.add', { root, draft: draft() })) as any
+  await enableReview(worker, root)
+  const { note: added } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
   const sent = (await worker.request('notes.send', { root, ids: [added.id], agent: 'claude' })) as any
   answerFile(root, sent.review, added.id, 'verdict: refuted\nfixed: no\n\nNo.')
   const first = async () => ((await worker.request('notes.list', { root })) as any).notes[0]
@@ -458,7 +476,8 @@ test('nothing to send, a bad agent name', async () => {
   const root = fixture()
   const h = host(root, { 'agent.launch': { terminalId: 't-1' } })
   const worker = await mountWorker(main, { host: h })
-  const { note: added } = (await worker.request('notes.add', { root, draft: draft() })) as any
+  await enableReview(worker, root)
+  const { note: added } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
   assert.equal(((await worker.request('notes.send', { root, ids: [], agent: 'claude' })) as any).ok, false)
   const bad = (await worker.request('notes.send', { root, ids: [added.id], agent: '--help' })) as any
   assert.equal(bad.ok, false)
@@ -470,7 +489,8 @@ test('agent: null names no agent, as an absent one', async () => {
   const root = fixture()
   const h = host(root, { 'agent.launch': { terminalId: 't-1' } })
   const worker = await mountWorker(main, { host: h })
-  const { note: added } = (await worker.request('notes.add', { root, draft: draft() })) as any
+  await enableReview(worker, root)
+  const { note: added } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
   // The protocol says string or absent; a frame may still send null.
   assert.deepEqual(await worker.request('notes.send', { root, ids: [added.id], agent: null as any }), { ok: false, reason: t('reviewPickAgent') })
   assert.equal(h.callsOf('agent.launch').length, 0)
@@ -492,7 +512,8 @@ test('a message written while the send reads the skills goes into the notes file
     }
   })
   const worker = await mountWorker(main, { host: h })
-  const { note: added } = (await worker.request('notes.add', { root, draft: draft() })) as any
+  await enableReview(worker, root)
+  const { note: added } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
   // As another frame's reply would land in the storage while the send waits on it.
   meanwhile = () => {
     const stored = data[noteKey(root, added.id)] as ReviewNote
@@ -511,9 +532,10 @@ test('the review skills go into the notes file and the prompt points at them', a
   writeFileSync(join(root, 'rules.md'), '# rules')
   const h = host(root, { 'agent.launch': { terminalId: 't-1' } })
   const worker = await mountWorker(main, { host: h })
+  await enableReview(worker, root)
   assert.equal(((await worker.request('skills.set', { root, skills: ['rules.md'] })) as any).ok, true)
   const send = async () => {
-    const { note: added } = (await worker.request('notes.add', { root, draft: draft() })) as any
+    const { note: added } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
     const sent = (await worker.request('notes.send', { root, ids: [added.id], agent: 'claude' })) as any
     assert.equal(sent.ok, true)
     const calls = h.callsOf('agent.launch') as { prompt: string }[]
@@ -537,7 +559,8 @@ test('the review skills go into the notes file and the prompt points at them', a
 async function sentSkills(root: string, skills: string[]): Promise<string[]> {
   const h = host(root, { 'agent.launch': { terminalId: 't-1' } }, { [skillsKey(root)]: { root, skills } })
   const worker = await mountWorker(main, { host: h })
-  const { note: added } = (await worker.request('notes.add', { root, draft: draft() })) as any
+  await enableReview(worker, root)
+  const { note: added } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
   const sent = (await worker.request('notes.send', { root, ids: [added.id], agent: 'claude' })) as any
   assert.equal(sent.ok, true)
   const text = readFileSync(reviewPaths(root, sent.review).notes, 'utf8')
@@ -573,7 +596,8 @@ test('skills that cannot be read leave the send to go without them', async () =>
     }
   })
   const worker = await mountWorker(main, { host: h })
-  const { note: added } = (await worker.request('notes.add', { root, draft: draft() })) as any
+  await enableReview(worker, root)
+  const { note: added } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
   const sent = (await worker.request('notes.send', { root, ids: [added.id], agent: 'claude' })) as any
   assert.equal(sent.ok, true)
   assert.equal(readFileSync(reviewPaths(root, sent.review).notes, 'utf8').includes('Review skills'), false)
@@ -583,7 +607,8 @@ test('skills that cannot be read leave the send to go without them', async () =>
 test('each send gets its own agent message', async () => {
   const root = fixture()
   const worker = await mountWorker(main, { host: host(root, { 'agent.launch': { terminalId: 't-1' } }) })
-  const { note: added } = (await worker.request('notes.add', { root, draft: draft() })) as any
+  await enableReview(worker, root)
+  const { note: added } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
   const list = async () => ((await worker.request('notes.list', { root })) as any).notes[0] as ReviewNote
   const first = (await worker.request('notes.send', { root, ids: [added.id], agent: 'claude' })) as any
   answerFile(root, first.review, added.id, 'verdict: refuted\nfixed: no\n\nfirst')
@@ -603,7 +628,8 @@ test('each send gets its own agent message', async () => {
 test('a resolved thread is not sent', async () => {
   const root = fixture()
   const worker = await mountWorker(main, { host: host(root, { 'agent.launch': { terminalId: 't-1' } }) })
-  const { note: added } = (await worker.request('notes.add', { root, draft: draft() })) as any
+  await enableReview(worker, root)
+  const { note: added } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
   await worker.request('notes.resolve', { root, id: added.id, resolved: true })
   assert.deepEqual(await worker.request('notes.send', { root, ids: [added.id], agent: 'claude' }), { ok: false, reason: t('reviewNothing') })
 })
@@ -625,7 +651,8 @@ test('the second send goes to the same agent while its terminal is open and it i
   let state = 'working'
   const h = host(root, { 'agent.launch': { terminalId: 't-1' }, 'agents.list': () => listed(state), 'terminal.sendText': { accepted: true } })
   const worker = await mountWorker(main, { host: h })
-  const { note: added } = (await worker.request('notes.add', { root, draft: draft() })) as any
+  await enableReview(worker, root)
+  const { note: added } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
   const first = (await worker.request('notes.send', { root, ids: [added.id], agent: 'claude' })) as any
   assert.deepEqual([first.ok, first.to], [true, 'new'])
   state = 'waiting'
@@ -654,7 +681,8 @@ test('a busy or closed agent means a new one', async () => {
     const root = fixture()
     const h = host(root, { 'agent.launch': { terminalId: 't-1' }, 'agents.list': list })
     const worker = await mountWorker(main, { host: h })
-    const { note: a } = (await worker.request('notes.add', { root, draft: draft() })) as any
+    await enableReview(worker, root)
+    const { note: a } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
     const first = (await worker.request('notes.send', { root, ids: [a.id], agent: 'claude' })) as any
     assert.equal(first.ok, true)
     answerFile(root, first.review, a.id, 'verdict: answered\n\nyes')
@@ -678,7 +706,8 @@ test('a terminal that refuses the text rolls the send back', async () => {
     const root = fixture()
     const h = host(root, { 'agent.launch': { terminalId: 't-1' }, 'agents.list': listed('done'), 'terminal.sendText': refuse })
     const worker = await mountWorker(main, { host: h })
-    const { note: a } = (await worker.request('notes.add', { root, draft: draft() })) as any
+    await enableReview(worker, root)
+    const { note: a } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
     const first = (await worker.request('notes.send', { root, ids: [a.id], agent: 'claude' })) as any
     answerFile(root, first.review, a.id, 'verdict: answered\n\nyes')
     await worker.request('notes.list', { root })
@@ -697,7 +726,8 @@ test('an agent named in the send starts a new agent although the earlier one is 
   const root = fixture()
   const h = host(root, { 'agent.launch': { terminalId: 't-1' }, 'agents.list': listed('done'), 'terminal.sendText': { accepted: true } })
   const worker = await mountWorker(main, { host: h })
-  const { note: a } = (await worker.request('notes.add', { root, draft: draft() })) as any
+  await enableReview(worker, root)
+  const { note: a } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
   const first = (await worker.request('notes.send', { root, ids: [a.id], agent: 'claude' })) as any
   answerFile(root, first.review, a.id, 'verdict: answered\n\nyes')
   await worker.request('notes.list', { root })
@@ -716,7 +746,8 @@ test('an agents.list that fails means the earlier agent is not free', async () =
   let fail = false
   const h = host(root, { 'agent.launch': { terminalId: 't-1' }, 'agents.list': () => { if (fail) throw hostError('action_failed', 'no list'); return listed('done') }, 'terminal.sendText': { accepted: true } })
   const worker = await mountWorker(main, { host: h })
-  const { note: a } = (await worker.request('notes.add', { root, draft: draft() })) as any
+  await enableReview(worker, root)
+  const { note: a } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
   const first = (await worker.request('notes.send', { root, ids: [a.id], agent: 'claude' })) as any
   answerFile(root, first.review, a.id, 'verdict: answered\n\nyes')
   await worker.request('notes.list', { root })
@@ -749,7 +780,8 @@ test('a repository path a shell would read as more than a word is never typed in
     const root = fixture(prefix)
     const h = host(root, { 'agent.launch': { terminalId: 't-1' }, 'agents.list': listed('done'), 'terminal.sendText': { accepted: true } })
     const worker = await mountWorker(main, { host: h })
-    const { note: a } = (await worker.request('notes.add', { root, draft: draft() })) as any
+    await enableReview(worker, root)
+    const { note: a } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
     const first = (await worker.request('notes.send', { root, ids: [a.id], agent: 'claude' })) as any
     assert.deepEqual([first.ok, first.to], [true, 'new'], prefix)
     answerFile(root, first.review, a.id, 'verdict: answered\n\nyes')

@@ -11,7 +11,7 @@ import * as main from './main.ts'
 import { outdatedAtHead } from './notePlace.ts'
 import { noteKey, notesKey } from './notes.ts'
 import { notesFile, reviewPaths } from './review.ts'
-import { host } from './testkit.ts'
+import { enableReview, host } from './testkit.ts'
 
 const dirs: string[] = []
 after(() => dirs.forEach((dir) => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })))
@@ -128,10 +128,11 @@ test('a send writes the outdated mark into the notes file', async () => {
   const { root, commit, blob } = repo()
   const a = commit('a', { 'a.txt': text(...SIX) })
   commit('b', { 'a.txt': text('a', 'b', 'C', 'd', 'e', 'f') })
-  const changed = note('aaaaaaaaaaa1', 'new', blob(a), a, 3, 4)
+  const changed = { ...note('aaaaaaaaaaa1', 'new', blob(a), a, 3, 4), branch: 'main' }
   const storage: any = { [notesKey(root)]: { root, ids: [changed.id] }, [noteKey(root, changed.id)]: changed }
   const worker = await mountWorker(main, { host: host(root, { 'agent.launch': { terminalId: 't-1' } }, storage) })
-  const sent = (await worker.request('notes.send', { root, ids: [changed.id], agent: 'claude' })) as any
+  await enableReview(worker, root, a)
+  const sent = (await worker.request('notes.send', { root, ids: [changed.id], agent: 'claude', outdated: true })) as any
   assert.equal(sent.ok, true)
   assert.match(readFileSync(reviewPaths(root, sent.review).notes, 'utf8'), new RegExp(`\nOutdated: the code at these lines changed after ${a};`))
   await worker.deactivate()
@@ -139,20 +140,21 @@ test('a send writes the outdated mark into the notes file', async () => {
 
 test('a message edited while a send compares the notes with HEAD goes to the agent as it is marked sent', { skip: process.platform === 'win32' }, async () => {
   const { root, commit, blob } = repo()
-  const a = commit('a', { 'a.txt': text(...SIX) })
-  commit('b', { 'a.txt': text('a', 'b', 'C', 'd', 'e', 'f') })
-  const changed = note('aaaaaaaaaaa1', 'new', blob(a), a, 3, 4)
-  // git's cat-file of the comparison with HEAD waits until the test has saved the edit.
+  const a = commit('a', { 'a.txt': text(...SIX, 'concurrent edit') })
+  commit('b', { 'a.txt': text('a', 'b', 'C', 'd', 'e', 'f', 'concurrent edit') })
+  const changed = { ...note('aaaaaaaaaaa1', 'new', blob(a), a, 3, 4), branch: 'main' }
+  // git's blob diff of the comparison with HEAD waits until the test has saved the edit.
   const started = join(root, '.git', 'compare-started')
   const go = join(root, '.git', 'compare-go')
   const gitPath = join(root, '.git', 'waiting-git')
-  writeFileSync(gitPath, `#!/bin/sh\nfor a; do if [ "$a" = --batch-check ]; then touch '${started}'; while [ ! -e '${go}' ]; do sleep 0.01; done; fi; done\nexec git "$@"\n`)
+  writeFileSync(gitPath, `#!/bin/sh\nfor a; do if [ "$a" = --inter-hunk-context=0 ]; then touch '${started}'; while [ ! -e '${go}' ]; do sleep 0.01; done; fi; done\nexec git "$@"\n`)
   chmodSync(gitPath, 0o755)
   const storage: any = { [notesKey(root)]: { root, ids: [changed.id] }, [noteKey(root, changed.id)]: changed }
   const h = host(root, { 'agent.launch': { terminalId: 't-1' } }, storage, { gitPath })
   const worker = await mountWorker(main, { host: h })
+  await enableReview(worker, root, a)
   try {
-    const sending = worker.request('notes.send', { root, ids: [changed.id], agent: 'claude' }) as Promise<any>
+    const sending = worker.request('notes.send', { root, ids: [changed.id], agent: 'claude', outdated: true }) as Promise<any>
     for (let i = 0; i < 1000 && !existsSync(started); i++) await new Promise((resolve) => setTimeout(resolve, 10))
     assert.equal(existsSync(started), true)
     assert.equal(((await worker.request('notes.edit', { root, id: changed.id, message: 'm1', body: 'use Y' })) as any).ok, true)
