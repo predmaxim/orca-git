@@ -21,6 +21,8 @@ export type KeyId =
   | 'filterPaths'
   | 'regex'
   | 'matchCase'
+  | 'fileRegex'
+  | 'fileMatchCase'
   | 'folders'
   | 'layout'
   | 'wholeFile'
@@ -83,6 +85,8 @@ export const KEYS: readonly KeyBinding[] = [
   { id: 'filterPaths', code: 'KeyP', shift: true, scope: 'commits', label: 'keyFilterPaths', shown: 'Shift+P' },
   { id: 'regex', code: 'KeyX', shift: true, scope: 'commits', label: 'regexTip', shown: 'Shift+X' },
   { id: 'matchCase', code: 'KeyC', shift: true, scope: 'commits', label: 'matchCaseTip', shown: 'Shift+C' },
+  { id: 'fileRegex', code: 'KeyX', shift: true, scope: 'files', label: 'regexTip', shown: 'Shift+X' },
+  { id: 'fileMatchCase', code: 'KeyC', shift: true, scope: 'files', label: 'matchCaseTip', shown: 'Shift+C' },
   { id: 'folders', code: 'KeyE', shift: true, scope: 'files', label: 'keyFolders', shown: 'Shift+E' },
   { id: 'layout', code: 'KeyS', shift: true, scope: 'diff', label: 'keyLayout', shown: 'Shift+S' },
   { id: 'wholeFile', code: 'KeyW', shift: true, scope: 'diff', label: 'diffWholeFile', shown: 'Shift+W' },

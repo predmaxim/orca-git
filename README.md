@@ -50,7 +50,7 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   delete (local only; an unmerged branch asks first), merge into the current branch and rebase the
   current branch onto it. The keys of the Files tree below work here too; Enter filters by the branch.
 - **Files of the selection**: the changed files of all selected commits as a folder tree with status
-  letters (added, modified, deleted, renamed), expand/collapse all. For each file the diff runs from its
+  letters (added, modified, deleted, renamed), path search, and expand/collapse all. For each file the diff runs from its
   state before the earliest selected commit that touched it to its state after the latest one, so a
   selection across a merge works too. A click (or Enter) opens the file's diff in the Diff tab.
   Tree keys (here and in the branch tree): ↑ / ↓ move between rows, → opens a folder or steps into it,
@@ -204,7 +204,7 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   - Anywhere in the panel: `1` `2` `3` `4` go to Branches, Commits, Files and Details (a folded
     section opens first); `0` brings up the Diff tab as it was left (or, if the repository has none
     yet, opens the current file of the selection); `Shift+Z` folds or unfolds the current section;
-    `/` searches it (Branches and Commits have a search field); `Shift+R` Refresh (the banner says
+    `/` searches it (Branches, Commits and Files have a search field); `Shift+R` Refresh (the banner says
     when it is done); `Shift+F` Fetch; `Shift+K` Push.
   - Branches (the row under the cursor): `o` Checkout (a remote branch: as a local one; a tag:
     its revision), `n` New Branch from it, `l` Show Only it / Show All, `y` Copy Name, `r` Rename,
@@ -217,7 +217,7 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
     and clear a filter that is set; `Shift+X` regex, `Shift+C` match case. In an open filter ↑ / ↓
     move through its options (Date: through its presets), Space or Enter picks one, and Esc closes it
     and goes back to the commit list.
-  - Files: `Shift+E` expands all folders, or collapses them when all are open.
+  - Files: `Shift+X` regex, `Shift+C` match case, `Shift+E` expands all folders or collapses them when all are open.
   - Details: ↑ / ↓ move between the commits, Enter or Space opens one.
   - Diff tab: `Shift+S` switches between Split (side by side) and Unified, `Shift+W` Whole file,
     `Ctrl+Shift+A` adds a review note on the selected text, once you click into the tab. `0` only

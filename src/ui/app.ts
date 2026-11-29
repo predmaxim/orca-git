@@ -14,9 +14,9 @@ import { reachableFrom, refLabels, relativeDate, fullDate, shortHash } from './f
 import { computeGraph, graphSvg, NARROW_LANE_WIDTH, ROW_HEIGHT, TWO_LINE_NODE_Y, type GraphRow } from './graph.ts'
 import { showMenu, type MenuEntry } from './menu.ts'
 import { mountPanelKeys } from './panelkeys.ts'
-import { readView, writeView, type PanelView } from './panelview.ts'
+import { readView, writeView, type FileSearch, type PanelView } from './panelview.ts'
 import { createColumn, normalizeSections, type SectionId, type SectionPrefs } from './sections.ts'
-import { pickLocale, setLocale, t } from '../shared/i18n.ts'
+import { pickLocale, setLocale, t, type MessageKey } from '../shared/i18n.ts'
 
 setLocale(pickLocale(orca.locale))
 
@@ -86,9 +86,20 @@ const isFiltered = () =>
 
 const app = document.getElementById('app')!
 
-const searchInput = h('input', { placeholder: t('searchPlaceholder'), spellcheck: false, 'aria-label': t('searchAria') }) as HTMLInputElement
-const regexToggle = h('button', { class: `toggle${prefs.regex ? ' on' : ''}`, title: withKey(t('regexTip'), 'regex') }, '.*')
-const caseToggle = h('button', { class: `toggle${prefs.matchCase ? ' on' : ''}`, title: withKey(t('matchCaseTip'), 'matchCase') }, 'Cc')
+function searchRow(placeholder: MessageKey, label = placeholder) {
+  const input = h('input', { placeholder: t(placeholder), spellcheck: false, 'aria-label': t(label) })
+  const regex = h('button', { class: 'toggle', title: withKey(t('regexTip'), 'regex'), 'aria-pressed': 'false' }, '.*')
+  const matchCase = h('button', { class: 'toggle', title: withKey(t('matchCaseTip'), 'matchCase'), 'aria-pressed': 'false' }, 'Cc')
+  return { input, regex, matchCase, row: h('div', { class: 'search-row' }, h('label', { class: 'search' }, icon('search'), input, regex, matchCase)) }
+}
+
+function setSearchToggle(button: HTMLButtonElement, enabled: boolean): void {
+  button.classList.toggle('on', enabled)
+  button.setAttribute('aria-pressed', String(enabled))
+}
+
+const { input: searchInput, regex: regexToggle, matchCase: caseToggle, row: commitSearchRow } = searchRow('searchPlaceholder', 'searchAria')
+const filesSearch = searchRow('searchFiles')
 const refreshButton = h('button', { class: 'tool', title: withKey(t('refresh'), 'refresh'), 'aria-label': t('refresh') }, icon('refresh'))
 const reviewButton = h('button', { class: 'tool review-toggle', title: t('reviewModeButton'), 'aria-label': t('reviewModeButton'), 'aria-pressed': 'false' }, t('reviewModeButton'))
 const fetchButton = h('button', { class: 'tool', title: withKey(t('fetch'), 'fetch'), 'aria-label': t('fetch') }, icon('down'))
@@ -108,7 +119,6 @@ const filterBar = createFilterBar({
 const headState = h('div', { class: 'head-state' })
 const toolbar = h('div', { class: 'toolbar' }, headState, reviewButton, refreshButton, fetchButton, pushButton)
 // The search takes the full width of the commits; the filters get their own row under it.
-const searchRow = h('div', { class: 'search-row' }, h('label', { class: 'search' }, icon('search'), searchInput, regexToggle, caseToggle))
 const filterRow = h('div', { class: 'toolbar filters' }, ...filterBar.elements)
 
 const bannerText = h('div', { class: 'text' })
@@ -139,9 +149,10 @@ const logPane = h('section', { class: 'pane log' }, header, viewport, empty)
 
 const column = createColumn(['branches', 'commits', 'files', 'details'], prefs.sections, onSections)
 column.section('branches').body.append(treeSearch, tree)
-column.section('commits').body.append(searchRow, filterRow, logPane)
+column.section('commits').body.append(commitSearchRow, filterRow, logPane)
 const filesSection = column.section('files')
-const filesPane = filesSection.body
+const filesPane = h('div', { class: 'sec-body' })
+filesSection.body.append(filesSearch.row, filesPane)
 const discussionsButton = h('button', {
   class: 'tool', title: t('reviewPanelNotes'), 'aria-label': t('reviewPanelNotes'), hidden: true,
   onclick: () => {
@@ -496,13 +507,14 @@ function rememberView(): void {
   const text = searchInput.value.trim()
   writeView(repo.root, {
     filter: { ...filter, text: text || undefined },
+    fileSearch: { ...fileQuery, text: filesSearch.input.value.trim() || undefined },
     hashes,
     anchor: pendingView ? pendingView.anchor : rows[anchor]?.hash ?? null,
     cursor: pendingView ? pendingView.cursor : rows[cursor]?.hash ?? null,
     depth: pendingView?.depth ?? hashes.reduce((n, hash) => Math.max(n, (indexByHash.get(hash) ?? -1) + 1), 0),
     file: currentFile,
-    scroll: scroller?.scrollTop ?? pendingView?.scroll ?? 0,
-    closedFolders: scroller ? dirPaths(fileTree).filter((path) => !openFolders.has(path)) : pendingView?.closedFolders
+    scroll: filesRestore?.scroll ?? (fileQuery.text ? filesScrollBeforeSearch : scroller?.scrollTop ?? 0),
+    closedFolders: filesRestore?.closedFolders ?? (fileTree.length ? dirPaths(fileTree).filter((path) => !openFolders.has(path)) : undefined)
   }, reviewBranch)
 }
 
@@ -766,7 +778,6 @@ function setRepo(next: RepoInfo, reset = false, requestedCommit = false): void {
     ++filesToken
     ++notesToken
     snapshot = null
-    reviewFileRestore = undefined
     reviewHashes.clear()
     reviewDrafts.clear()
     repoNotes = []
@@ -774,11 +785,13 @@ function setRepo(next: RepoInfo, reset = false, requestedCommit = false): void {
     // Clear the previous tree before restoring the new root or mode.
     selectionFiles = []
     fileTree = []
+    fileSearchResults = undefined
     currentFile = null
     renderFilesNote(t(reviewing ? 'diffLoading' : 'filesPlaceholder'))
     filesSection.setSummary('')
     // Workflow explicitly opens a commit on HEAD or any branch, independent of a saved search.
     pendingView = requestedCommit ? null : readView(next.root, reviewBranch)
+    filesRestore = pendingView ?? undefined
     filter = pendingView ? { ...pendingView.filter } : { branches: ['HEAD'] }
     for (const key of ['regex', 'matchCase'] as const) {
       if (!reviewing || !pendingView) {
@@ -786,10 +799,17 @@ function setRepo(next: RepoInfo, reset = false, requestedCommit = false): void {
         else delete filter[key]
       }
     }
-    regexToggle.classList.toggle('on', Boolean(filter.regex))
-    caseToggle.classList.toggle('on', Boolean(filter.matchCase))
-    clearTimeout(searchTimer)
+    setSearchToggle(regexToggle, Boolean(filter.regex))
+    setSearchToggle(caseToggle, Boolean(filter.matchCase))
+    cancelCommitSearch()
     searchInput.value = filter.text ?? ''
+    cancelFileSearch()
+    fileQuery = pendingView?.fileSearch ?? {}
+    filesSearch.input.value = fileQuery.text ?? ''
+    filesSearch.input.removeAttribute('aria-invalid')
+    setSearchToggle(filesSearch.regex, Boolean(fileQuery.regex))
+    setSearchToggle(filesSearch.matchCase, Boolean(fileQuery.matchCase))
+    filesScrollBeforeSearch = pendingView?.scroll ?? 0
     treeSearch.value = ''
     revealed = null
     currentFile = pendingView?.file ?? null
@@ -803,7 +823,7 @@ function setRepo(next: RepoInfo, reset = false, requestedCommit = false): void {
   if (next.operation) showOperationBanner()
   void loadRefs()
   filterReload = reloadLog(same && !reset)
-  if (reviewing && (!same || reset)) filesLoad = loadReviewFiles(pendingView ?? undefined)
+  if (reviewing && (!same || reset)) filesLoad = loadReviewFiles()
 }
 
 /** Counts start() calls: a quick second switch can be answered before the first. */
@@ -886,33 +906,43 @@ function applyFilter(change: Partial<LogFilter>, keepPending = false): void {
   filterReload = reloadLog()
 }
 
-let searchTimer: ReturnType<typeof setTimeout> | undefined
-searchInput.addEventListener('input', () => {
-  clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => applyFilter({ text: searchInput.value.trim() }), 300)
-})
-searchInput.addEventListener('keydown', (event) => {
-  if (event.key === 'Enter') {
-    clearTimeout(searchTimer)
-    applyFilter({ text: searchInput.value.trim() })
-  } else if (event.key === 'Escape' && searchInput.value) {
-    // Prevented: an empty search's Esc takes focus to the list, this one only clears.
-    event.preventDefault()
-    searchInput.value = ''
-    applyFilter({ text: '' })
-  } else if (event.key === 'ArrowDown') {
-    event.preventDefault()
-    viewport.focus()
-    if (!selected.size && rows.length) selectOnly(0)
+function bindSearch(input: HTMLInputElement, apply: (text: string) => void, focusList: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const cancel = () => clearTimeout(timer)
+  const submit = () => {
+    cancel()
+    apply(input.value.trim())
   }
+  input.addEventListener('input', () => {
+    cancel()
+    timer = setTimeout(submit, 300)
+  })
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') submit()
+    else if (event.key === 'Escape' && input.value) {
+      // Esc in an empty field is handled by the panel and takes focus back to the list.
+      event.preventDefault()
+      input.value = ''
+      submit()
+    } else if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      focusList()
+    }
+  })
+  return cancel
+}
+
+const cancelCommitSearch = bindSearch(searchInput, (text) => applyFilter({ text }), () => {
+  viewport.focus()
+  if (!selected.size && rows.length) selectOnly(0)
 })
-const toggleOption = (button: HTMLElement, key: 'regex' | 'matchCase') => {
+const toggleOption = (button: HTMLButtonElement, key: 'regex' | 'matchCase') => {
   const enabled = !filter[key]
   if (!reviewing) {
     prefs[key] = enabled
     savePrefs()
   }
-  button.classList.toggle('on', enabled)
+  setSearchToggle(button, enabled)
   applyFilter({ [key]: enabled || undefined })
 }
 regexToggle.addEventListener('click', () => toggleOption(regexToggle, 'regex'))
@@ -1244,19 +1274,69 @@ let selectionFiles: SelectionFile[] = []
 /** The selection `selectionFiles` lists: the worker lists the same files again to open the Diff tab. */
 let filesHashes: string[] = []
 let fileTree: FileNode[] = []
+let fileQuery: FileSearch = {}
+let fileSearchResults: { tree: FileNode[]; expanded: Set<string> } | undefined
+let filesScrollBeforeSearch = 0
 let currentFile: string | null = null
 let filesToken = 0
 /** The selection's files as they load: 0 waits for them. */
 let filesLoad: Promise<unknown> = Promise.resolve()
 const openFolders = new Set<string>()
+// The log can save its selection before the files or review discussions finish restoring.
+let filesRestore: PanelView | undefined
+
+const cancelFileSearch = bindSearch(filesSearch.input, applyFileSearch, () => (treeStop(filesPane) ?? filesSection.body).focus())
+for (const key of ['regex', 'matchCase'] as const) {
+  const button = filesSearch[key]
+  button.addEventListener('click', () => {
+    fileQuery[key] = !fileQuery[key]
+    setSearchToggle(button, fileQuery[key])
+    cancelFileSearch()
+    applyFileSearch(filesSearch.input.value.trim())
+  })
+}
+
+function applyFileSearch(text: string): void {
+  const wasSearching = Boolean(fileQuery.text)
+  if (!wasSearching && text) filesScrollBeforeSearch = filesPane.querySelector('.ft')?.scrollTop ?? 0
+  fileQuery.text = text
+  fileSearchResults = undefined
+  filesSearch.input.removeAttribute('aria-invalid')
+  if (fileTree.length) {
+    drawFiles()
+    if (text || wasSearching) filesPane.firstElementChild?.scrollTo(0, text ? 0 : filesScrollBeforeSearch)
+  }
+  rememberView()
+}
+
+function restoreFileScroll(scroll = 0): void {
+  filesScrollBeforeSearch = scroll
+  if (!fileQuery.text) filesPane.firstElementChild?.scrollTo(0, scroll)
+}
 
 function renderFilesNote(text: string): void {
   filesPane.replaceChildren(h('div', { class: 'sec-note' }, text))
 }
 
 function drawFiles(): void {
-  renderFileTree(filesPane, fileTree, {
-    expanded: openFolders,
+  const { text, regex, matchCase } = fileQuery
+  if (text && !fileSearchResults) {
+    let pattern: RegExp | undefined
+    try {
+      if (regex) pattern = new RegExp(text, matchCase ? '' : 'i')
+    } catch {
+      filesSearch.input.setAttribute('aria-invalid', 'true')
+      return renderFilesNote(t('fileSearchInvalid'))
+    }
+    const query = matchCase ? text : text.toLowerCase()
+    const matches = (path: string) => pattern ? pattern.test(path) : (matchCase ? path : path.toLowerCase()).includes(query)
+    const tree = buildFileTree(selectionFiles.filter(({ path, oldPath }) => matches(path) || (oldPath && matches(oldPath))))
+    fileSearchResults = { tree, expanded: new Set(dirPaths(tree)) }
+  }
+  const tree = fileSearchResults?.tree ?? fileTree
+  if (text && !tree.length) return renderFilesNote(t('fileSearchEmpty'))
+  renderFileTree(filesPane, tree, {
+    expanded: fileSearchResults?.expanded ?? openFolders,
     current: currentFile,
     review: reviewing,
     open: (file) => openFile(selectionFiles.indexOf(file)),
@@ -1269,7 +1349,6 @@ function drawFiles(): void {
 
 let repoNotes: ReviewNote[] = []
 let notesToken = 0
-let reviewFileRestore: PanelView | undefined
 
 async function loadReviewNotes(root: string, range: HeadReview): Promise<void> {
   const token = ++notesToken
@@ -1285,12 +1364,12 @@ async function loadReviewNotes(root: string, range: HeadReview): Promise<void> {
     else showBanner(t('notesLoadFailed', { error: errorMessage(error) }), 'error')
   }
   // Restore against the complete tree: an intermediate tree without discussion rows would clamp the scrollbar.
-  const restore = reviewFileRestore
-  reviewFileRestore = undefined
+  const restore = filesRestore
+  filesRestore = undefined
   if (fileTree.length) {
     drawFiles()
     if (restore) {
-      filesPane.firstElementChild?.scrollTo(0, restore.scroll ?? 0)
+      restoreFileScroll(restore.scroll)
       if (currentFile) markCurrentFile(currentFile)
     }
   }
@@ -1337,7 +1416,7 @@ filesPane.addEventListener('scroll', (event) => {
   if (event.target === filesPane.firstElementChild && !pendingView) rememberView()
 }, true)
 
-async function loadReviewFiles(restore?: PanelView): Promise<void> {
+async function loadReviewFiles(): Promise<void> {
   if (!repo || !reviewing) return
   const root = repo.root
   const token = ++filesToken
@@ -1347,22 +1426,22 @@ async function loadReviewFiles(restore?: PanelView): Promise<void> {
     if (snapshot?.head === next.head && snapshot.from === next.from && snapshot.branch === next.branch && snapshot.base === next.base &&
         snapshot.hashes.length === next.hashes.length && next.hashes.every((hash) => reviewHashes.has(hash))) return
     const previous = snapshot
-    const closed = restore?.closedFolders ?? dirPaths(fileTree).filter((path) => !openFolders.has(path))
+    const closed = filesRestore?.closedFolders ?? dirPaths(fileTree).filter((path) => !openFolders.has(path))
     const oldPath = currentFile
     snapshot = next
     reviewHashes = new Set(next.hashes)
     reviewButton.title = t('reviewModeButton') + ' · ' + next.branch + ' → ' + next.base
     fileTree = buildFileTree(next.files)
     selectionFiles = orderedFiles(fileTree)
+    fileSearchResults = undefined
     openFolders.clear()
     for (const path of dirPaths(fileTree)) if (!closed.includes(path)) openFolders.add(path)
     currentFile = oldPath ? selectionFiles.find((f) => f.path === oldPath || f.oldPath === oldPath)?.path ?? null : null
     filesSection.setSummary(t('filesCount', { count: next.files.length }))
     repoNotes = []
     reviewDrafts.clear()
-    reviewFileRestore = restore ?? reviewFileRestore
     if (!selectionFiles.length) renderFilesNote(t('reviewNoChanges'))
-    else if (!previous && !reviewFileRestore) drawFiles()
+    else if (!previous && !filesRestore) drawFiles()
     renderRows()
     updateDetails()
     void loadReviewNotes(root, next)
@@ -1372,11 +1451,11 @@ async function loadReviewFiles(restore?: PanelView): Promise<void> {
   } catch (error) {
     if (token !== filesToken) return
     snapshot = null
-    reviewFileRestore = undefined
     ++notesToken
     reviewHashes.clear()
     fileTree = []
     selectionFiles = []
+    fileSearchResults = undefined
     repoNotes = []
     reviewDrafts.clear()
     filesSection.setSummary('')
@@ -1387,10 +1466,14 @@ async function loadReviewFiles(restore?: PanelView): Promise<void> {
   }
 }
 
-function setAllFolders(open: boolean): void {
-  openFolders.clear()
-  if (open) for (const path of dirPaths(fileTree)) openFolders.add(path)
-  if (fileTree.length) drawFiles()
+function setAllFolders(open?: boolean): void {
+  if (!fileTree.length || (fileQuery.text && !fileSearchResults)) return
+  const paths = dirPaths(fileSearchResults?.tree ?? fileTree)
+  const folders = fileSearchResults?.expanded ?? openFolders
+  open ??= !paths.every((path) => folders.has(path))
+  folders.clear()
+  if (open) for (const path of paths) folders.add(path)
+  drawFiles()
   rememberView()
 }
 
@@ -1409,8 +1492,10 @@ function updateFiles(revealCurrent = false, restore?: PanelView): void {
   if (reviewing) return
   const token = ++filesToken
   const hashes = selectedHashes()
+  filesRestore = hashes.length ? restore : undefined
   selectionFiles = []
   fileTree = []
+  fileSearchResults = undefined
   if (!repo || !hashes.length) {
     currentFile = null
     filesSection.setSummary('')
@@ -1422,6 +1507,7 @@ function updateFiles(revealCurrent = false, restore?: PanelView): void {
     .selectionFiles(repo.root, hashes)
     .then((files) => {
       if (token !== filesToken) return
+      filesRestore = undefined
       filesHashes = hashes
       fileTree = buildFileTree(files)
       selectionFiles = orderedFiles(fileTree)
@@ -1436,7 +1522,7 @@ function updateFiles(revealCurrent = false, restore?: PanelView): void {
       // A new selection's files start at the top: the redraw keeps the place the old tree was scrolled to.
       if (files.length) {
         drawFiles()
-        filesPane.firstElementChild?.scrollTo(0, restore?.scroll ?? 0)
+        restoreFileScroll(restore?.scroll)
         if (revealCurrent && currentFile) markCurrentFile(currentFile)
       } else renderFilesNote('')
     })
@@ -2102,7 +2188,11 @@ function markCurrentFile(path: string): void {
   if (!selectionFiles.some((file) => file.path === path)) return
   currentFile = path
   rememberView()
-  for (const dir of dirPaths(fileTree)) if (path.startsWith(`${dir}/`)) openFolders.add(dir)
+  const results = fileSearchResults
+  if (!fileQuery.text || (results && orderedFiles(results.tree).some((file) => file.path === path))) {
+    const folders = results?.expanded ?? openFolders
+    for (const dir of dirPaths(results?.tree ?? fileTree)) if (path.startsWith(`${dir}/`)) folders.add(dir)
+  }
   drawFiles()
   filesPane.querySelector('.ft-row.current')?.scrollIntoView({ block: 'nearest' })
 }
@@ -2195,7 +2285,7 @@ mountPanelKeys({
   areas: {
     branches: area('branches', () => treeStop(tree), treeSearch),
     commits: area('commits', () => viewport, searchInput),
-    files: area('files', () => treeStop(filesPane)),
+    files: area('files', () => treeStop(filesPane), filesSearch.input),
     details: area('details', () => detailsPane.querySelector<HTMLElement>('.cl-head'))
   },
   isOpen: (id) => !activeSections().collapsed[id],
@@ -2216,7 +2306,9 @@ mountPanelKeys({
     filterPaths: () => (filter.paths?.length ? filterBar.clear[3]() : filterBar.elements[3].click()),
     regex: () => regexToggle.click(),
     matchCase: () => caseToggle.click(),
-    folders: () => setAllFolders(!dirPaths(fileTree).every((path) => openFolders.has(path)))
+    fileRegex: () => filesSearch.regex.click(),
+    fileMatchCase: () => filesSearch.matchCase.click(),
+    folders: () => setAllFolders()
   }
 })
 

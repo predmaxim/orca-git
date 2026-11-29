@@ -1,7 +1,7 @@
 // Only the Orca host/worker boundary is faked. Clicks, file trees, log pages and frame reloads use the actual panel.
 const a = '/project', b = '/worktrees/project'
 const reviewing = new Set()
-let tip = 1, reviewOpened = 0
+let tip = 1, reviewOpened
 let shift = 0, reveal = null, count = 70, pageRequests = 0
 let root = a, branches = ['main', 'topic'], openCount = 0, panel, listeners, holdFiles, holdPage
 const hash = (n) => n.toString(16).padStart(40, '0')
@@ -45,7 +45,7 @@ window.bridge = () => {
           branch: 'main', base: 'origin/main', from: hash(0), head: hash(tip), hashes: [hash(0), hash(tip)],
           files: ['src/one.ts', 'src/tip' + tip + '.ts'].map((path) => ({ path, status: 'M', from: hash(0), to: hash(tip) }))
         }
-        if (name === 'review.diffOpen') { reviewOpened++; return { ok: true } }
+        if (name === 'review.diffOpen') { reviewOpened = arg.path; return { ok: true } }
         if (name === 'review.diffRefresh') return { ok: true }
         if (name === 'notes.review') {
           const note = { id: 'review-note', path: 'src/one.ts', reviewPath: 'src/one.ts', side: 'new', start: { line: 1, col: 0 },
@@ -77,6 +77,9 @@ window.bridge = () => {
 }
 
 const $ = (s) => panel.contentDocument.querySelector(s)
+const commitSearch = (s) => $(`[data-section="commits"] .search ${s}`)
+const fileSearch = (s) => $(`[data-section="files"] .search ${s}`)
+const key = (el, key, code, shiftKey) => el.dispatchEvent(new KeyboardEvent('keydown', { key, code, shiftKey, bubbles: true }))
 const expect = (ok, message) => { if (!ok) throw Error(message) }
 async function until(fn, reason) {
   const end = performance.now() + 1800
@@ -145,6 +148,35 @@ async function run() {
   await until(() => $('.row[data-index="54"]'), 'second page visible')
   mouse(54); mouse(56, true)
   await until(() => selected() === '54,56' && file('src/chosen.ts'), 'multi-select shows its files')
+  const search = fileSearch('input')
+  expect(search, 'the Files section has its own search')
+  expect(!$('[data-section="files"] .filters'), 'the Files section has no commit filters')
+  $('.ft-dir').click()
+  $('.ft-dir').focus()
+  key($('.ft-dir'), '/', 'Slash')
+  expect(doc.activeElement === search, 'slash from the file tree focuses its search')
+  search.value = 'SRC/CHOSEN'
+  search.dispatchEvent(new Event('input', { bubbles: true }))
+  await until(() => file('src/chosen.ts') && !file('a.ts'), 'typing matches the full path, including files in collapsed folders')
+  expect(!file('src/a0.ts') && selected() === '54,56' && !commitSearch('input').value, 'file search narrows only the file tree')
+  key(search, 'ArrowDown')
+  expect(doc.activeElement.matches('.ft-row'), 'down from file search focuses the results')
+  key(doc.activeElement, 'C', 'KeyC', true)
+  expect(!file('src/chosen.ts'), 'match case excludes a path with a different case')
+  search.focus()
+  search.value = '^src/chosen\\.ts$'
+  fileSearch('button:first-of-type').click()
+  key(search, 'Enter')
+  expect(file('src/chosen.ts') && !file('src/a0.ts'), 'regex search matches the intended path')
+  search.value = '['
+  key(search, 'Enter')
+  expect(search.getAttribute('aria-invalid') === 'true', 'an invalid regex is reported in the search field')
+  search.focus()
+  key(search, 'Escape')
+  expect(!search.value && file('a.ts') && !file('src/chosen.ts'), 'clearing search restores the previous folder state')
+  key(search, 'Escape')
+  expect(doc.activeElement.matches('.ft-row'), 'a second Escape returns to the file tree')
+  $('.ft-dir').click()
   const [firstDetail, nextDetail] = [...doc.querySelectorAll('.cl-head')]
   expect(firstDetail.getAttribute('aria-expanded') === 'false' && nextDetail.getAttribute('aria-expanded') === 'false', 'multi-selection initially folds the descriptions')
   firstDetail.click()
@@ -162,8 +194,16 @@ async function run() {
   expect(!nextDetail.parentElement.querySelector('.cl-message'), 'a subject-only commit has no empty message block')
   file('src/chosen.ts').click()
   expect(openCount === 1, 'opening the file reaches the diff')
+  $('.ft-dir').click()
+  search.value = '^src/chosen\\.ts$'
+  key(search, 'Enter')
+  $('.ft-dir').click()
+  expect(!file('src/chosen.ts'), 'a folder can be folded within the results')
+  listeners['diff.current']({ root, path: 'src/chosen.ts' })
+  expect(file('src/chosen.ts')?.classList.contains('current'), 'Diff navigation reveals the matching file in the results')
   switchTo(b)
   await until(() => branchIs('HEAD') && selected() === '' && !file('src/chosen.ts'), 'untouched worktree on HEAD with empty selection')
+  expect(!search.value && fileSearch('button[aria-pressed="true"]') === null, 'another worktree starts with its own search state')
   mouse(2)
   await until(() => selected() === '2' && file('a.ts'), 'second worktree selection')
   file('a.ts').click()
@@ -171,6 +211,7 @@ async function run() {
   await until(restore, 'return restores branch, deep multi-selection and file')
   mount()
   await until(restore, 'a new frame restores branch, deep multi-selection and file')
+  expect(fileSearch('input').value === '^src/chosen\\.ts$' && !file('a.ts') && !file('src/a0.ts'), 'a fresh frame restores the file search and its regex switch')
   const chosen = file('src/chosen.ts').getBoundingClientRect()
   const tree = $('.ft').getBoundingClientRect()
   expect(chosen.top >= tree.top - 1 && chosen.bottom <= tree.bottom + 1, 'the restored file must be visible in its tree')
@@ -186,16 +227,20 @@ async function run() {
   expect(!$('.ft-note[data-key="src/one.ts/#outdated"]'), 'outdated thread stays out of the active tree')
   expect(['commits', 'branches', 'details'].every(collapsed) && !collapsed('files'), 'review focuses files')
   $('.col-section[data-section="commits"] .sec-toggle').click()
-  expect($('.search input').getBoundingClientRect().height > 0 && $('.filters').getBoundingClientRect().height > 0, 'ordinary filters in the expanded section')
-  $('.search .toggle').click()
-  expect($('.search .toggle').classList.contains('on'), 'review regex preference set')
-  $('.search input').value = 'review only'
-  $('.search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  expect(commitSearch('input').getBoundingClientRect().height > 0 && $('.filters').getBoundingClientRect().height > 0, 'ordinary filters in the expanded section')
+  commitSearch('.toggle').click()
+  expect(commitSearch('.toggle').classList.contains('on'), 'review regex preference set')
+  commitSearch('input').value = 'review only'
+  key(commitSearch('input'), 'Enter')
   await until(() => $('.row[data-index="0"]') && !$('.row[data-index="1"]'), 'review filters affect the log')
   expect(file('src/one.ts') && file('src/tip1.ts'), 'full branch files survive filtering')
+  fileSearch('input').value = 'one.ts'
+  key(fileSearch('input'), 'Enter')
+  expect(file('src/one.ts') && !file('src/tip1.ts') && $('.ft-note[data-key="src/one.ts/#review-note"]'), 'file search in Review keeps the matching file and its discussions')
   mouse(0)
   file('src/one.ts').click()
-  expect(reviewOpened === 1, 'opens the live review diff')
+  expect(reviewOpened === 'src/one.ts', 'opens the matching path in the live review diff')
+  key(fileSearch('input'), 'Escape')
   $('.ft').scrollTop = 720
   tip = 2
   listeners['repo.changed']({ root })
@@ -210,15 +255,19 @@ async function run() {
   expect(current.top >= $('.ft').getBoundingClientRect().top - 1 && current.bottom <= $('.ft').getBoundingClientRect().bottom + 1, 'the selected file stays visible below restored discussions')
   toggle().click()
   await until(restore, 'leaving review restores prior log filter, selection and file')
-  expect(!$('.search input').value && !$('.search .toggle').classList.contains('on'), 'review search and flags leave journal search intact')
-  $('.search input').value = 'still typing'
-  $('.search input').dispatchEvent(new Event('input', { bubbles: true }))
+  expect(fileSearch('input').value === '^src/chosen\\.ts$', 'leaving Review restores the journal file search')
+  key(fileSearch('input'), 'Escape')
+  expect($('.ft-dir').getAttribute('aria-expanded') === 'false', 'revealing the result across reloads keeps its folder folded in the full tree')
+  $('.ft-dir').click()
+  expect(!commitSearch('input').value && !commitSearch('.toggle').classList.contains('on'), 'review search and flags leave journal search intact')
+  commitSearch('input').value = 'still typing'
+  commitSearch('input').dispatchEvent(new Event('input', { bubbles: true }))
   toggle().click()
   await until(() => toggle()?.getAttribute('aria-pressed') === 'true', 'entering before search debounce fires')
   toggle().click()
-  await until(() => $('.search input').value === 'still typing' && toggle()?.getAttribute('aria-pressed') === 'false', 'an unapplied journal query survives review')
-  $('.search input').value = ''
-  $('.search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  await until(() => commitSearch('input').value === 'still typing' && toggle()?.getAttribute('aria-pressed') === 'false', 'an unapplied journal query survives review')
+  commitSearch('input').value = ''
+  key(commitSearch('input'), 'Enter')
   await until(() => {
     const row = $('.row.columns')
     if (row) $('.viewport').scrollTop = row.offsetHeight * 54
@@ -256,12 +305,21 @@ async function run() {
   shift = 1
   listeners['repo.changed']({root})
   await until(() => selected() === '350', 'refresh keeps the selected commit below the old page boundary')
-  const search = $('.search input')
-  search.value = 'narrow filter'
-  search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  commitSearch('input').value = 'narrow filter'
+  key(commitSearch('input'), 'Enter')
   await until(() => $('.row[data-index="0"]') && !$('.row[data-index="1"]'), 'filtered to a single commit')
   reveal = {repo: repo(root), hash: hash(6)}
   mount()
-  await until(() => selected() === '7' && !$('.search input').value, 'Workflow reveal takes precedence over persisted search')
+  await until(() => selected() === '7' && !commitSearch('input').value, 'Workflow reveal takes precedence over persisted search')
+  await until(() => file('src/chosen.ts'), 'the revealed commit loads files')
+  $('.ft-dir').click()
+  fileSearch('input').value = 'chosen.ts'
+  key(fileSearch('input'), 'Enter')
+  for (let i = 0; i < 2; i++) {
+    mount()
+    await until(() => file('src/chosen.ts') && !file('a.ts'), 'the query returns without an open diff')
+  }
+  key(fileSearch('input'), 'Escape')
+  expect($('.ft-dir').getAttribute('aria-expanded') === 'false', 'two frame reloads preserve folded folders without an open diff')
 }
 run().then(() => 'ok', (error) => String(error.stack)).then((body) => fetch('/result', { method: 'POST', body }))

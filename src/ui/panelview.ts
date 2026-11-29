@@ -1,8 +1,11 @@
 // The log and the Diff tab use the absolute git worktree root. Linked worktrees have distinct roots.
 import type { LogFilter } from '../shared/protocol.ts'
 
+export type FileSearch = Pick<LogFilter, 'text' | 'regex' | 'matchCase'>
+
 export interface PanelView {
   filter: LogFilter
+  fileSearch?: FileSearch
   hashes: string[]
   cursor: string | null
   anchor: string | null
@@ -33,6 +36,11 @@ export function readView(root: string, branch?: string): PanelView | null {
     if (Number.isFinite(view.filter.until)) filter.until = view.filter.until
     return {
       filter,
+      fileSearch: {
+        text: typeof view.fileSearch?.text === 'string' ? view.fileSearch.text : undefined,
+        regex: view.fileSearch?.regex === true,
+        matchCase: view.fileSearch?.matchCase === true
+      },
       hashes: [...new Set<string>(view.hashes.filter(hash))],
       cursor: hash(view.cursor) ? view.cursor : null,
       anchor: hash(view.anchor) ? view.anchor : null,
