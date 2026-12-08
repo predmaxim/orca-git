@@ -24,7 +24,8 @@ export interface WorkspaceChoice {
 
 export type RepoResult = { ok: true; repo: RepoInfo } | { ok: false; reason: string; choices?: WorkspaceChoice[] }
 /** A commit another program asked the panel to show: its repository and the full hash. */
-export interface RevealResult { repo: RepoInfo; hash: string }
+/** `parent`: the commit's first parent, absent for a root commit. */
+export interface RevealResult { repo: RepoInfo; hash: string; parent?: string }
 
 export interface BranchRef {
   /** Short name: `main`, `origin/main`, `v1.0`. */
@@ -412,6 +413,8 @@ export interface DiffTabState {
   open: string
   /** The id of the note the tab scrolls to once it shows the file; every `diff.state` gives it until `diff.index` or another opening. */
   reveal?: string
+  /** The review view the files are of, with how many commits it holds; absent for the whole branch. */
+  view?: ViewRange & { count: number }
 }
 
 declare module 'orca' {
@@ -426,8 +429,12 @@ declare module 'orca' {
     'file.diff': { input: { root: string; hash: string; path: string; oldPath?: string; wholeFile?: boolean }; output: WireDiff }
     'review.mode': { input: { root: string; active?: boolean }; output: { active: boolean } }
     'review.snapshot': { input: { root: string; cursor?: ReviewCursor; view?: ReviewView }; output: ReviewPage }
-    'review.diffOpen': { input: { root: string; branch?: string; path?: string; to?: string; from?: string | null; note?: string }; output: { ok: boolean; reason?: string } }
-    'review.diffRefresh': { input: { root: string; head?: string; from?: string; branch?: string }; output: { ok: boolean; reason?: string } }
+    /** With `view`, `from` and `to` are the view's: the tab shows the view's files. */
+    'review.diffOpen': { input: { root: string; branch?: string; path?: string; to?: string; from?: string | null; note?: string; view?: ReviewView }; output: { ok: boolean; reason?: string } }
+    /** `view`: the one to show; null or absent, the whole branch. The tab keeps its file when the new files have it, else shows the first. */
+    'review.diffRefresh': { input: { root: string; head?: string; from?: string; branch?: string; view?: ReviewView | null }; output: { ok: boolean; reason?: string } }
+    /** Opens the Diff tab on thread `id` in the whole branch and posts `review.view` with no view. */
+    'review.whole': { input: { root: string; id: string }; output: { ok: boolean; reason?: string } }
     'selection.files': { input: { root: string; hashes: string[] }; output: SelectionFile[] }
     'range.diff': { input: { root: string; from: string | null; to: string; path: string; oldPath?: string; wholeFile?: boolean }; output: WireDiff }
     'patch.create': { input: { root: string; hashes: string[]; path?: string; overwrite?: boolean }; output: PatchResult }
@@ -507,5 +514,7 @@ declare module 'orca' {
     'drafts.changed': { root: string }
     /** The Diff tab of `root` now shows commit `hash`, the commit of a note: the panel of `root` selects it and the file `path`. */
     'commit.reveal': { root: string; hash: string; path: string }
+    /** The Diff tab of `root` now shows `view`; null: the whole branch. */
+    'review.view': { root: string; view: ReviewView | null }
   }
 }

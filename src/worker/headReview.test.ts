@@ -463,3 +463,67 @@ test('drafts.place in a view hides a draft typed on a newer version', async () =
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('the review tab shows a view and keeps its page when the branch grows', async () => {
+  const root = fixture()
+  const worker = await mountWorker(main, { host: host(root) })
+  try {
+    feature(root)
+    const A = write(root, 'a.txt', SIX, 'add a')
+    const B = write(root, 'b.txt', 'b\n', 'add b')
+    await worker.request('review.mode', { root, active: true })
+    assert.deepEqual(await worker.request('review.diffOpen', { root, path: 'a.txt' }), { ok: true })
+    assert.equal((await worker.request('review.diffOpen', { root, path: 'b.txt', from: A, to: A, view: { from: A, to: B } })).ok, false)
+    assert.deepEqual(await worker.request('review.diffRefresh', { root, view: { from: A, to: B } }), { ok: true })
+    const shown = await worker.request('diff.state', { root })
+    assert.deepEqual(shown?.files.map(f => f.path), ['b.txt'])
+    assert.deepEqual(shown?.view, { from: A, to: B, hashes: [B], subject: 'add b', count: 1 })
+    const E = write(root, 'c.txt', 'c\n', 'add c')
+    await worker.request('review.diffRefresh', { root, view: { from: A, to: B } })
+    let state = await worker.request('diff.state', { root })
+    assert.deepEqual([state?.open, state?.head, state?.view?.to], [shown?.open, E, B])
+    // Leaving the review and coming back finds the view.
+    await worker.request('review.mode', { root, active: false })
+    await worker.request('review.mode', { root, active: true })
+    assert.deepEqual([(await worker.request('diff.state', { root }))?.view?.to], [B])
+    // The whole branch keeps the file; another view without it starts at its first file.
+    await worker.request('review.diffRefresh', { root, view: null })
+    state = await worker.request('diff.state', { root })
+    assert.deepEqual([state?.view, state?.files[state.index].path, state?.files.length], [undefined, 'b.txt', 3])
+    await worker.request('review.diffRefresh', { root, view: { from: B, to: E } })
+    state = await worker.request('diff.state', { root })
+    assert.deepEqual([state?.view?.to, state?.files[state.index].path, state?.reason], [E, 'c.txt', undefined])
+    // A view whose commit left the branch gives the whole branch.
+    git(root, 'commit', '-q', '--amend', '-m', 'add c again')
+    assert.equal((await worker.request('review.diffOpen', { root, path: 'c.txt', from: B, to: E, view: { from: B, to: E } })).ok, false)
+    await worker.request('review.diffRefresh', { root, view: { from: B, to: E } })
+    state = await worker.request('diff.state', { root })
+    assert.deepEqual([state?.view, state?.files.length], [undefined, 3])
+  } finally {
+    await worker.deactivate()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('review.whole drops the view and opens the thread in the whole branch', async () => {
+  const root = fixture()
+  const worker = await mountWorker(main, { host: host(root) })
+  try {
+    feature(root)
+    await worker.request('review.mode', { root, active: true })
+    const A = write(root, 'a.txt', SIX, 'add a')
+    const B = write(root, 'b.txt', 'b\n', 'add b')
+    const added = await worker.request('notes.add', { root, branch: 'feature', head: B, draft: noteOn(root, B, 'a.txt', 3) })
+    assert.ok(added.ok && added.note)
+    await worker.request('review.diffOpen', { root, path: 'b.txt', from: A, to: B, view: { from: A, to: B } })
+    assert.equal((await worker.request('diff.state', { root }))?.view?.to, B)
+    assert.deepEqual(await worker.request('review.whole', { root, id: added.note.id }), { ok: true })
+    assert.deepEqual(worker.posts.filter(p => p.event === 'review.view'), [{ event: 'review.view', payload: { root, view: null } }])
+    const state = await worker.request('diff.state', { root })
+    assert.deepEqual([state?.view, state?.reveal, state?.files[state.index].path], [undefined, added.note.id, 'a.txt'])
+    assert.equal((await worker.request('review.whole', { root, id: 'a'.repeat(12) })).ok, false)
+  } finally {
+    await worker.deactivate()
+    rmSync(root, { recursive: true, force: true })
+  }
+})

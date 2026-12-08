@@ -20,6 +20,11 @@ export function unsentOf(note: ReviewNote): NoteMessage[] {
   return note.messages.filter((m) => m.author === 'user' && m.sentAt === undefined)
 }
 
+/** No message of the user has gone to an agent yet. */
+export function neverSent(note: ReviewNote): boolean {
+  return !note.messages.some((m) => m.author === 'user' && m.sentAt !== undefined)
+}
+
 /** The send the user's last sent message went out with, when no agent message answers it. */
 export function waitingFor(note: ReviewNote): string | undefined {
   const review = note.messages.filter((m) => m.author === 'user' && m.sentAt !== undefined).pop()?.review

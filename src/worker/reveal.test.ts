@@ -14,6 +14,17 @@ function box(): string {
   return join(dir, 'reveal.json')
 }
 const ask = (file: string, body: object) => writeFileSync(file, JSON.stringify(body))
+/** Runs `run` with the runtime folder the worker finds the request `file` in. */
+async function inRuntime(file: string, run: () => Promise<void>): Promise<void> {
+  const saved = process.env.XDG_RUNTIME_DIR
+  process.env.XDG_RUNTIME_DIR = join(file, '..', '..')
+  try {
+    await run()
+  } finally {
+    if (saved === undefined) delete process.env.XDG_RUNTIME_DIR
+    else process.env.XDG_RUNTIME_DIR = saved
+  }
+}
 
 test('the request file: the runtime folder, else /run/user/<uid>, else a folder of this user in the temp dir; Windows: local app data', () => {
   const uid = process.getuid!()
@@ -47,9 +58,7 @@ test('a request is taken once; a stale, malformed or foreign one is dropped', ()
 test('reveal.take: the repository of the request and the commit by its full hash, once; a commit that is not there gives nothing', async () => {
   const root = fixture()
   const file = box()
-  const saved = process.env.XDG_RUNTIME_DIR
-  process.env.XDG_RUNTIME_DIR = join(file, '..', '..')
-  try {
+  await inRuntime(file, async () => {
     const worker = await mountWorker(main, { host: host(root) })
     const full = execFileSync('git', ['rev-parse', 'HEAD~1'], { cwd: root, encoding: 'utf8' }).trim()
     assert.equal(await worker.request('reveal.take', {}), null)
@@ -62,8 +71,19 @@ test('reveal.take: the repository of the request and the commit by its full hash
     assert.equal(await worker.request('reveal.take', {}), null)
     ask(file, { root: join(root, 'missing'), hash: full, at: Date.now() })
     assert.equal(await worker.request('reveal.take', {}), null)
-  } finally {
-    if (saved === undefined) delete process.env.XDG_RUNTIME_DIR
-    else process.env.XDG_RUNTIME_DIR = saved
-  }
+  })
+})
+
+test("reveal.take gives the commit's first parent, and none for a root commit", async () => {
+  const root = fixture()
+  const file = box()
+  await inRuntime(file, async () => {
+    const worker = await mountWorker(main, { host: host(root) })
+    const rev = (name: string) => execFileSync('git', ['rev-parse', name], { cwd: root, encoding: 'utf8' }).trim()
+    ask(file, { root, hash: rev('HEAD~1'), at: Date.now() })
+    assert.equal((await worker.request('reveal.take', {}))?.parent, rev('HEAD~2'))
+    ask(file, { root, hash: rev('HEAD~2'), at: Date.now() })
+    const first = await worker.request('reveal.take', {})
+    assert.deepEqual([first?.hash, first?.parent], [rev('HEAD~2'), undefined])
+  })
 })
