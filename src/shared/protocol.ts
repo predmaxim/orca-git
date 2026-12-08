@@ -100,6 +100,10 @@ export interface HeadReview {
   from: string
   hashes: string[]
   files: SelectionFile[]
+  /** Present when the request named a valid view; `files` are then the view's files. */
+  view?: ViewRange
+  /** The request named a view that is no longer valid; this page is the whole branch. */
+  gone?: true
 }
 
 export interface ReviewCursor {
@@ -112,6 +116,8 @@ export type ReviewPage = HeadReview & { next?: ReviewCursor }
 
 /** A review view: the diff from..to inside the branch. Absent means the whole branch. */
 export interface ReviewView { from: string; to: string }
+/** A view with its commits (`rev-list to ^from`, newest first) and the subject of `to` when it is one commit. */
+export interface ViewRange extends ReviewView { hashes: string[]; subject?: string }
 
 export interface CommitDetails {
   hash: string
@@ -419,7 +425,7 @@ declare module 'orca' {
     'commit.details': { input: { root: string; hash: string }; output: CommitDetails }
     'file.diff': { input: { root: string; hash: string; path: string; oldPath?: string; wholeFile?: boolean }; output: WireDiff }
     'review.mode': { input: { root: string; active?: boolean }; output: { active: boolean } }
-    'review.snapshot': { input: { root: string; cursor?: ReviewCursor }; output: ReviewPage }
+    'review.snapshot': { input: { root: string; cursor?: ReviewCursor; view?: ReviewView }; output: ReviewPage }
     'review.diffOpen': { input: { root: string; branch?: string; path?: string; to?: string; from?: string | null; note?: string }; output: { ok: boolean; reason?: string } }
     'review.diffRefresh': { input: { root: string; head?: string; from?: string; branch?: string }; output: { ok: boolean; reason?: string } }
     'selection.files': { input: { root: string; hashes: string[] }; output: SelectionFile[] }
@@ -447,16 +453,17 @@ declare module 'orca' {
     'diff.state': { input: { root: string }; output: DiffTabState | null }
     /** The Diff tab stepped to another file of its state. */
     'diff.index': { input: { root: string; index: number; open?: string }; output: { ok: boolean } }
-    'notes.review': { input: { root: string; branch: string; head: string }; output: { notes: ReviewNote[]; legacy: ReviewNote[]; warning?: string } }
+    'notes.review': { input: { root: string; branch: string; head: string; view?: ReviewView }; output: { notes: ReviewNote[]; legacy: ReviewNote[]; warning?: string } }
     'notes.include': { input: { root: string; id: string; branch: string; head: string }; output: NoteResult }
-    'drafts.place': { input: { root: string; branch: string; head: string; anchors: { anchor: Omit<NoteAnchor, 'quote'>; branch?: string }[] }; output: { branch?: string; at?: Omit<NoteAnchor, 'quote'>; path?: string }[] }
+    /** `version`: the commit the draft was typed on; a view older than it does not show the draft. */
+    'drafts.place': { input: { root: string; branch: string; head: string; view?: ReviewView; anchors: { anchor: Omit<NoteAnchor, 'quote'>; branch?: string; version?: string }[] }; output: { branch?: string; at?: Omit<NoteAnchor, 'quote'>; path?: string }[] }
     'drafts.paths': { input: { root: string; branch: string; paths?: string[]; images?: string[] }; output: string[] }
     'notes.list': { input: { root: string }; output: { notes: ReviewNote[]; warning?: string } }
     /** Opens the Diff tab on the commit whose own diff shows the note `id`, to scroll to it once, and posts `commit.reveal`; `reason` when the note, its commit or its file there is gone. */
     'notes.open': { input: { root: string; id: string }; output: { ok: boolean; reason?: string } }
     /** Per file of `files`, in their order: the notes of other versions of its sides carried to it, and the outdated ones; [] for a file with none. At most 100 files, else refused. */
     'notes.place': { input: { root: string; files: SelectionFile[] }; output: { places: NotePlace[][] } }
-    'notes.add': { input: { root: string; draft: NoteDraft; branch?: string; head?: string }; output: NoteResult }
+    'notes.add': { input: { root: string; draft: NoteDraft; branch?: string; head?: string; view?: ReviewView }; output: NoteResult }
     /** A new message of the user at the end of the thread; it opens a resolved one again. */
     'notes.reply': { input: { root: string; id: string; body: string; images?: NoteImage[] }; output: NoteResult }
     /** Changes a message of the user that was not sent. */

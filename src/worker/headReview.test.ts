@@ -210,3 +210,232 @@ test('opening a note on deleted lines restores the original cumulative range aft
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+const SIX = 'l1\nl2\nl3\nl4\nl5\nl6\n'
+/** Commits `text` as `file` with `message`; its hash. */
+function write(root: string, file: string, text: string, message: string) {
+  writeFileSync(join(root, file), text)
+  git(root, 'add', '--', file)
+  git(root, 'commit', '-qm', message)
+  return git(root, 'rev-parse', 'HEAD')
+}
+/** A draft on the new side of `path` at `rev`, line `line`. */
+const noteOn = (root: string, rev: string, path: string, line: number) => ({
+  path, side: 'new' as const, rev, blob: git(root, 'rev-parse', `${rev}:${path}`), start: { line, col: 0 }, end: { line, col: 1 }, quote: 'l', body: 'why?'
+})
+/** Branch `feature` from main's tip, which `origin/HEAD` names; the tip. */
+function feature(root: string) {
+  base(root, 'origin', 'HEAD')
+  git(root, 'switch', '-qc', 'feature')
+  return git(root, 'rev-parse', 'HEAD')
+}
+
+test('a view snapshot lists the files of one commit and of a run', async () => {
+  const root = fixture()
+  const worker = await mountWorker(main, { host: host(root) })
+  try {
+    const from = feature(root)
+    const A = write(root, 'a.txt', SIX, 'add a')
+    const B = write(root, 'b.txt', 'b\n', 'add b')
+    const C = write(root, 'c.txt', 'c\n', 'add c')
+    const one = await worker.request('review.snapshot', { root, view: { from: A, to: B } })
+    assert.deepEqual(one.files.map(f => f.path), ['b.txt'])
+    assert.ok(one.files.every(f => f.from === A && f.to === B))
+    assert.deepEqual(one.view, { from: A, to: B, hashes: [B], subject: 'add b' })
+    assert.deepEqual([one.head, one.from, one.hashes], [C, from, [C, B, A]])
+    assert.equal(one.gone, undefined)
+    const run = await worker.request('review.snapshot', { root, view: { from, to: C } })
+    assert.deepEqual(run.files.map(f => f.path), ['a.txt', 'b.txt', 'c.txt'])
+    assert.deepEqual(run.view, { from, to: C, hashes: [C, B, A] })
+  } finally {
+    await worker.deactivate()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a view whose commit left the branch comes back as the whole branch', async () => {
+  const root = fixture()
+  const worker = await mountWorker(main, { host: host(root) })
+  try {
+    feature(root)
+    const A = write(root, 'a.txt', SIX, 'add a')
+    const B = write(root, 'b.txt', 'b\n', 'add b')
+    git(root, 'commit', '-q', '--amend', '-m', 'add b again')
+    const page = await worker.request('review.snapshot', { root, view: { from: A, to: B } })
+    assert.equal(page.gone, true)
+    assert.equal(page.view, undefined)
+    assert.deepEqual(page.files.map(f => f.path), ['a.txt', 'b.txt'])
+    const head = git(root, 'rev-parse', 'HEAD')
+    for (const view of [{ from: head, to: A }, { from: 'x', to: head }, { to: head }, 'nope']) {
+      assert.equal((await worker.request('review.snapshot', { root, view } as any)).gone, true)
+    }
+  } finally {
+    await worker.deactivate()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('notes.add refuses a view whose commit left the branch', async () => {
+  const root = fixture()
+  const worker = await mountWorker(main, { host: host(root) })
+  try {
+    feature(root)
+    await worker.request('review.mode', { root, active: true })
+    const A = write(root, 'a.txt', SIX, 'add a')
+    const B = write(root, 'b.txt', 'b\n', 'add b')
+    git(root, 'commit', '-q', '--amend', '-m', 'add b again')
+    const head = git(root, 'rev-parse', 'HEAD')
+    // The draft fits the whole branch: only the view it was typed in is gone.
+    const result = await worker.request('notes.add', { root, branch: 'feature', head, view: { from: A, to: B }, draft: noteOn(root, head, 'b.txt', 1) })
+    assert.equal(result.ok, false)
+    assert.match(!result.ok ? result.reason : '', /review changed/i)
+    assert.deepEqual((await worker.request('notes.list', { root })).notes, [])
+  } finally {
+    await worker.deactivate()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a note added in a commit view keeps the view as its range', async () => {
+  const root = fixture()
+  const worker = await mountWorker(main, { host: host(root) })
+  try {
+    feature(root)
+    await worker.request('review.mode', { root, active: true })
+    const A = write(root, 'a.txt', SIX, 'add a')
+    const B = write(root, 'b.txt', 'b\n', 'add b')
+    const C = write(root, 'c.txt', 'c\n', 'add c')
+    const added = await worker.request('notes.add', { root, branch: 'feature', head: C, view: { from: A, to: B }, draft: noteOn(root, B, 'b.txt', 1) })
+    assert.ok(added.ok && added.note)
+    assert.deepEqual([added.note.range, added.note.rev], [{ from: A, to: B }, B])
+  } finally {
+    await worker.deactivate()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a note added on the shown HEAD survives a new commit', async () => {
+  const root = fixture()
+  const worker = await mountWorker(main, { host: host(root) })
+  try {
+    const from = feature(root)
+    await worker.request('review.mode', { root, active: true })
+    write(root, 'a.txt', SIX, 'add a')
+    const shown = write(root, 'b.txt', 'b\n', 'add b')
+    write(root, 'c.txt', 'c\n', 'add c')
+    const added = await worker.request('notes.add', { root, branch: 'feature', head: shown, draft: noteOn(root, shown, 'b.txt', 1) })
+    assert.ok(added.ok && added.note)
+    assert.deepEqual(added.note.range, { from, to: shown })
+    const id = added.note.id
+    assert.equal((await worker.request('notes.reply', { root, id, body: 'more', branch: 'feature', head: shown } as any)).ok, true)
+    assert.equal((await worker.request('notes.resolve', { root, id, resolved: true, branch: 'feature', head: shown } as any)).ok, true)
+    const stranger = await worker.request('notes.add', { root, branch: 'feature', head: 'f'.repeat(40), draft: noteOn(root, shown, 'b.txt', 1) })
+    assert.equal(stranger.ok, false)
+  } finally {
+    await worker.deactivate()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('notes.review in a view hides newer notes and names the commit that outdated a note', async () => {
+  const root = fixture()
+  const worker = await mountWorker(main, { host: host(root) })
+  try {
+    const from = feature(root)
+    await worker.request('review.mode', { root, active: true })
+    const A = write(root, 'a.txt', SIX, 'add a')
+    const early = await worker.request('notes.add', { root, branch: 'feature', head: A, view: { from, to: A }, draft: noteOn(root, A, 'a.txt', 3) })
+    const B = write(root, 'a.txt', SIX.replace('l3', 'L3'), 'rewrite line 3')
+    const C = write(root, 'c.txt', 'c\n', 'add c')
+    const late = await worker.request('notes.add', { root, branch: 'feature', head: C, draft: noteOn(root, C, 'a.txt', 5) })
+    assert.ok(early.ok && early.note && late.ok && late.note)
+    const find = (list: { notes: { id: string }[] }, id: string) => list.notes.find(n => n.id === id) as any
+    const inA = await worker.request('notes.review', { root, branch: 'feature', head: C, view: { from, to: A } })
+    assert.deepEqual([find(inA, early.note.id).reviewPath, find(inA, early.note.id).start.line, find(inA, early.note.id).outdated, find(inA, early.note.id).changedBy], ['a.txt', 3, true, B])
+    assert.deepEqual([find(inA, late.note.id).reviewPath, find(inA, late.note.id).outdated], [undefined, undefined])
+    const whole = await worker.request('notes.review', { root, branch: 'feature', head: C })
+    assert.deepEqual([find(whole, early.note.id).reviewPath, find(whole, early.note.id).outdated, find(whole, early.note.id).changedBy], [undefined, true, B])
+    assert.equal(find(whole, late.note.id).reviewPath, 'a.txt')
+    await assert.rejects(worker.request('notes.review', { root, branch: 'feature', head: C, view: { from: C, to: A } }), /review changed/i)
+  } finally {
+    await worker.deactivate()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('view of a merge commit uses its first parent', async () => {
+  const root = fixture()
+  const worker = await mountWorker(main, { host: host(root) })
+  try {
+    feature(root)
+    write(root, 'a.txt', SIX, 'add a')
+    git(root, 'switch', '-qc', 'side')
+    write(root, 's.txt', 'side\n', 'side work')
+    git(root, 'switch', '-q', 'feature')
+    const F = write(root, 'f.txt', 'f\n', 'feature work')
+    git(root, 'merge', '-q', '--no-ff', '-m', 'merge side', 'side')
+    const M = git(root, 'rev-parse', 'HEAD')
+    const page = await worker.request('review.snapshot', { root, view: { from: F, to: M } })
+    assert.deepEqual(page.view?.hashes, git(root, 'rev-list', M, '^' + F).split('\n'))
+    assert.equal(page.view?.hashes.length, 2)
+    assert.deepEqual(page.files.map(f => f.path), ['s.txt'])
+  } finally {
+    await worker.deactivate()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a view pages its files', async () => {
+  const root = fixture()
+  const worker = await mountWorker(main, { host: host(root) })
+  try {
+    const from = feature(root)
+    // Index entries only: paths too long for a checkout, and 1000 files without writing one.
+    const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: root, input: 'x\n', encoding: 'utf8' }).trim()
+    const path = (i: number) => ['a', 'b', 'c', 'd'].map(c => c.repeat(200)).join('/') + `/${i}.txt`
+    const add = (first: number, message: string) => {
+      execFileSync('git', ['update-index', '--add', '--index-info'], { cwd: root, input: Array.from({ length: 500 }, (_, i) => `100644 ${blob}\t${path(first + i)}\n`).join('') })
+      git(root, 'commit', '-qm', message)
+      return git(root, 'rev-parse', 'HEAD')
+    }
+    const first = add(0, 'first half')
+    const last = add(500, 'second half')
+    write(root, 'c.txt', 'c\n', 'after the view')
+    let page = await worker.request('review.snapshot', { root, view: { from, to: last } })
+    assert.ok(page.next)
+    assert.deepEqual(page.view?.hashes, [last, first])
+    assert.ok(Buffer.byteLength(JSON.stringify(page)) < 1_000_000)
+    const files = [...page.files]
+    while (page.next) {
+      page = await worker.request('review.snapshot', { root, cursor: page.next })
+      assert.equal(page.view, undefined)
+      files.push(...page.files)
+    }
+    assert.equal(files.length, 1000)
+    assert.ok(files.every(f => f.from === from && f.to === last))
+  } finally {
+    await worker.deactivate()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('drafts.place in a view hides a draft typed on a newer version', async () => {
+  const root = fixture()
+  const worker = await mountWorker(main, { host: host(root) })
+  try {
+    const from = feature(root)
+    await worker.request('review.mode', { root, active: true })
+    const A = write(root, 'a.txt', SIX, 'add a')
+    const B = write(root, 'b.txt', 'b\n', 'add b')
+    const anchor = { path: 'a.txt', side: 'new' as const, rev: B, blob: git(root, 'rev-parse', `${B}:a.txt`), start: { line: 3, col: 0 }, end: { line: 3, col: 1 } }
+    const [newer, own] = await worker.request('drafts.place', { root, branch: 'feature', head: B, view: { from, to: A }, anchors: [
+      { anchor, branch: 'feature', version: B },
+      { anchor: { ...anchor, rev: A }, branch: 'feature', version: A }
+    ] })
+    assert.deepEqual(newer, { branch: 'feature' })
+    assert.deepEqual([own.path, own.at?.rev, own.at?.start.line], ['a.txt', A, 3])
+  } finally {
+    await worker.deactivate()
+    rmSync(root, { recursive: true, force: true })
+  }
+})

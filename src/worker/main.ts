@@ -16,11 +16,11 @@ import { createGit, GitError, type Git } from './git.ts'
 import { readDetails, readLogPage, readRefs, selectionDepth } from './log.ts'
 import { resolveRepo, toplevel } from './repo.ts'
 import { takeReveal } from './reveal.ts'
-import { readHeadReview as currentReview, reviewFilesBetween, reviewPage } from './headReview.ts'
+import { readHeadReview as currentReview, readReviewView, reviewFilesBetween, reviewPage } from './headReview.ts'
 import { readFileDiff } from './diff.ts'
 import { readRangeDiff, readSelectionFiles } from './selection.ts'
 import { findNoteCommit } from './noteCommit.ts'
-import { outdatedAtHead, placeNotes, reviewThreads, reviewAnchor, legacyOwner, setPlaceLog, type Hunk } from './notePlace.ts'
+import { changedBy, isAncestor, outdatedAtHead, placeNotes, reviewThreads, reviewAnchor, legacyOwner, setPlaceLog, type Hunk } from './notePlace.ts'
 import { addNote, agentKey, checkDraft, includeNote, deleteNotes, diffKey, editMessage, fitList, listNotes, markSent, markUnsent, pendingRoots, removeMessage, replyNote, resendNote, resolveNote, setAnswers, setNotesLog } from './notes.ts'
 import { promptRefusal, readAnswers, removeReview, reviewPaths, reviewPrompt, writeReview } from './review.ts'
 import { browseSkills, checkSkills, listSkills, saveSkills, skillPathAbs, skillsForReview } from './skills.ts'
@@ -577,18 +577,22 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { active }
   }))
 
-  handle('review.snapshot', async ({ root, cursor }) => {
+  // A view no longer valid gives the whole branch, marked `gone`.
+  handle('review.snapshot', async ({ root, cursor, view }) => {
     if (cursor) {
       const page = reviewPages.get(root)
       if (!page || page.id !== cursor.id) throw new Error(t('reviewRangeChanged'))
       return reviewPage(page.snapshot, page.id, cursor)
     }
     return inDiffOrder(root, async () => {
-      const snapshot = await currentReview(await gitFor(root))
+      const git = await gitFor(root)
+      const whole = await currentReview(git)
+      const shown = view == null ? whole : await readReviewView(git, whole, view)
+      const snapshot = shown ?? whole
       const cached = reviewPages.get(root)
       const id = cached?.snapshot === snapshot ? cached.id : randomBytes(6).toString('hex')
       reviewPages.set(root, { id, snapshot })
-      return reviewPage(snapshot, id)
+      return shown ? reviewPage(snapshot, id) : { ...reviewPage(snapshot, id), gone: true as const }
     })
   })
 
@@ -714,18 +718,30 @@ export default function activate(orca: OrcaWorkerApi): void {
     return warning
   }
 
+  /** The current review, when it is of `branch` from `from` and `head` is its HEAD or one the branch has grown past since it was shown. */
   const checkedReview = async (git: Git, branch?: string, head?: string, from?: string) => {
     if (!await isReviewMode(git.root)) throw new Error(t('reviewRangeChanged'))
     const snapshot = await currentReview(git)
-    if ((head !== undefined && snapshot.head !== head) || (branch !== undefined && snapshot.branch !== branch) || (from !== undefined && snapshot.from !== from)) throw new Error(t('reviewRangeChanged'))
+    if ((head !== undefined && snapshot.head !== head && !snapshot.hashes.includes(head)) || (branch !== undefined && snapshot.branch !== branch) || (from !== undefined && snapshot.from !== from)) throw new Error(t('reviewRangeChanged'))
     return snapshot
   }
 
-  handle('notes.review', async ({ root, branch, head }) => {
+  /** `review` showing `view`, or the whole branch without one; refused when the view is no longer valid. */
+  const viewOf = async (git: Git, review: HeadReview, view: unknown) => {
+    const shown = view == null ? review : await readReviewView(git, review, view)
+    if (!shown) throw new Error(t('reviewRangeChanged'))
+    return shown
+  }
+
+  handle('notes.review', async ({ root, branch, head, view }) => {
     const git = await gitFor(root)
     const review = await checkedReview(git, branch, head)
+    const shown = await viewOf(git, review, view)
     let warning = await ingestWarning(git.root)
-    const { notes, legacy } = await reviewThreads(git, await listNotes(orca.storage, git.root), review, blobPairs)
+    const { notes: placed, legacy } = await reviewThreads(git, await listNotes(orca.storage, git.root), review, blobPairs, shown.view && { to: shown.view.to, files: shown.files })
+    // In the whole branch too: its Outdated group names the commit.
+    const changed = await changedBy(git, placed, review.head, blobPairs)
+    const notes = placed.map(n => changed.has(n.id) ? { ...n, changedBy: changed.get(n.id) } : n)
     const kept = fitList([...notes, ...legacy])
     if (kept.cut) warning = [warning, t('notesCut', { count: kept.cut })].filter(Boolean).join(' ')
     const ids = new Set(kept.notes.map(n => n.id))
@@ -740,18 +756,21 @@ export default function activate(orca: OrcaWorkerApi): void {
     return told(git.root, await includeNote(orca.storage, git.root, id, review.branch))
   })
 
-  handle('drafts.place', async ({ root, branch, head, anchors }) => {
+  handle('drafts.place', async ({ root, branch, head, view, anchors }) => {
     const git = await gitFor(root)
     const review = await checkedReview(git, branch, head)
     if (!Array.isArray(anchors) || anchors.length > MAX_DRAFTS) throw new Error(t('noteInvalid'))
+    const shown = await viewOf(git, review, view)
     return Promise.all(anchors.map(async (d) => {
       const anchor = checkDraft({ ...d.anchor, quote: '', body: 'draft' })
       if (!anchor) return {}
       const owner = d.branch ?? await legacyOwner(git, anchor.rev)
       if (!owner || !d.branch && owner === review.branch && !review.hashes.includes(anchor.rev)) return {}
       if (owner !== review.branch) return { branch: owner }
-      const at = await reviewAnchor(git, anchor, review.files, blobPairs)
-      const file = at && review.files.find(f => f.path === at.reviewPath)
+      // As a note: a view older than the version the draft was typed on does not show it.
+      if (shown.view && typeof d.version === 'string' && d.version !== shown.view.to && (await isAncestor(git, shown.view.to, d.version)) === true) return { branch: owner }
+      const at = await reviewAnchor(git, anchor, shown.files, blobPairs)
+      const file = at && shown.files.find(f => f.path === at.reviewPath)
       return { branch: owner, ...(at && file ? { at: { ...draftCoordinates(anchor), start: at.start, end: at.end, path: anchor.side === 'old' ? file.oldPath ?? file.path : file.path, rev: anchor.side === 'old' ? file.from : file.to, blob: anchor.side === 'old' ? file.oldBlob : file.newBlob }, path: file.path } : {}) }
     }))
   })
@@ -840,19 +859,24 @@ export default function activate(orca: OrcaWorkerApi): void {
     return checked
   }
 
-  handle('notes.add', async ({ root, draft, branch, head }) => {
+  // The anchor must be on a file of what the user was shown: the view, or the whole branch at the HEAD shown, which may be older.
+  handle('notes.add', async ({ root, draft, branch, head, view }) => {
     const git = await gitFor(root)
     const key = git.root
     const checked = await withImages(git, draft?.images)
     if (!checked.ok) return checked
     try {
       const review = await checkedReview(git, branch, head)
+      const shown = await viewOf(git, review, view)
+      const to = shown.view?.to ?? head ?? review.head
+      const range = { from: shown.view?.from ?? review.from, to }
+      const files = shown.view || to === review.head ? shown.files : await reviewFilesBetween(git, review.from, to)
       const anchor = checkDraft(draft)
-      const file = anchor && review.files.find(f => anchor.side === 'new'
+      const file = anchor && files.find(f => anchor.side === 'new'
         ? f.path === anchor.path && f.newBlob === anchor.blob && f.to === anchor.rev
         : (f.oldPath ?? f.path) === anchor.path && f.oldBlob === anchor.blob && f.from === anchor.rev)
       if (!file) return { ok: false, reason: t('reviewRangeChanged') }
-      return told(key, await addNote(orca.storage, key, { ...draft, oldTarget: draft.side === 'old' ? file.newBlob ?? null : undefined, images: checked.images }, Date.now(), review.branch, { from: review.from, to: review.head }), checked.images)
+      return told(key, await addNote(orca.storage, key, { ...draft, oldTarget: draft.side === 'old' ? file.newBlob ?? null : undefined, images: checked.images }, Date.now(), review.branch, range), checked.images)
     } catch (error) { return { ok: false, reason: errorText(error) } }
   })
 
