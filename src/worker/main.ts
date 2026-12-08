@@ -646,7 +646,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   }))
 
   handle('review.diffRefresh', ({ root, head, from, branch, view }) =>
-    inDiffOrder(root, () => syncReviewTab(root, { expected: { head, from, branch }, view: viewIn(view) })))
+    // No view at all (the tab asking to be built anew) leaves the view the panel picked; null is the whole branch.
+    inDiffOrder(root, () => syncReviewTab(root, { expected: { head, from, branch }, view: view === undefined ? undefined : viewIn(view) })))
 
   // A thread the tab's view does not show: the tab opens it in the whole branch, and the panel leaves its view.
   handle('review.whole', ({ root, id }) => inDiffOrder(root, async () => {
@@ -881,7 +882,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     const index = noteFileIndex(files, note, -1)
     if (index < 0) return { ok: false, reason: t('noteFileMissing') }
     if (inReview) {
-      return syncReviewTab(key, { target: { historical: hash, ...(range ? { historicalFrom: range.from } : {}), path: files[index].path, reveal: note.id }, historyFiles: files, focus: true })
+      // The panel's view stays the tab's: sent again it keeps this context; another one, or the whole branch, leaves it.
+      const view = reviewTabs.get(key)?.target.view
+      return syncReviewTab(key, { target: { historical: hash, ...(range ? { historicalFrom: range.from } : {}), path: files[index].path, reveal: note.id, ...(view ? { view } : {}) }, historyFiles: files, focus: true })
     }
     const shown = await showDiff(key, [hash], files, index, note.id)
     if (shown.ok) orca.panels.post('commit.reveal', { root: key, hash, path: files[index].path })

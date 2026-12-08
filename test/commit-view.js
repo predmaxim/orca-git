@@ -12,7 +12,7 @@ const hidden = []
 let chain = null
 const reviewing = new Set([root])
 const calls = []
-let reveal = null, holdView = null, holdWhole = null, holdTake = null, failLeave = false, refuse = false, panel, listeners
+let reveal = null, holdView = null, holdWhole = null, holdTake = null, holdResolve = null, failLeave = false, refuse = false, panel, listeners
 const repo = () => ({ root, workspaceId: root, name: 'project', head: { hash: branch[0], branch: 'feature' }, operation: null, todoOnly: false, autostashOnly: false })
 const wholeBranch = () => ({ branch: 'feature', base: 'origin/main', from: hash(10), head: branch[0], hashes: [...branch], ...(chain ? { chain: [...chain] } : {}), files: [{ path: 'src/all.ts', status: 'M', from: hash(10), to: branch[0] }] })
 /** rev-list to ^from over first parents; null when `from` is not an ancestor of `to`, which the worker refuses. */
@@ -38,7 +38,10 @@ window.bridge = () => {
           if (holdTake) { const wait = holdTake; holdTake = null; await wait }
           const target = reveal; reveal = null; return target
         }
-        if (name === 'repo.resolve') return { ok: true, repo: repo() }
+        if (name === 'repo.resolve') {
+          if (holdResolve) { const wait = holdResolve; holdResolve = null; await wait }
+          return { ok: true, repo: repo() }
+        }
         if (name === 'repo.refs') return { head: repo().head, locals: [{ name: 'feature', full: 'refs/heads/feature', hash: branch[0] }], remotes: [], tags: [], users: [], me: null }
         if (name === 'repo.watch') return { ok: true }
         if (name === 'log.page') return { commits: log.slice(arg.skip, arg.skip + (arg.limit ?? 48)), hasMore: false }
@@ -382,5 +385,18 @@ async function run() {
   count = calls.length
   another('once more')
   await until(() => takes() > taken && calls.slice(count).some(([name]) => name === 'repo.resolve'), 'the next start recovers')
+  await pause(100)
+  // A start that took nothing lets the take go at once: a start while it still resolves asks for what came meanwhile.
+  let releaseResolve
+  holdResolve = new Promise((done) => { releaseResolve = done })
+  taken = takes()
+  another('nothing yet')
+  await until(() => takes() > taken && !holdResolve, 'the first start resolves the workspace')
+  reveal = { repo: repo(), hash: hash(5), parent: hash(6) }
+  taken = takes()
+  another('a commit now')
+  await until(() => takes() > taken, 'the second start asks again')
+  releaseResolve()
+  await until(() => viewFile(hash(5)), 'the commit asked for meanwhile is shown')
 }
 run().then(() => 'ok', (error) => String(error.stack)).then((body) => fetch('/result', { method: 'POST', body }))

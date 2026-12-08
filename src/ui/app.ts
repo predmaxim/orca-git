@@ -842,10 +842,13 @@ let startGen = 0
 let takingReveal: Promise<RevealResult | null> | null = null
 async function start(): Promise<void> {
   const mine = ++startGen
-  const taking = takingReveal ??= api.revealTake().catch(() => null)
+  let taking: Promise<RevealResult | null> | undefined
   try {
     // A commit another program asked to show (the Workflow plugin): its repository, with the commit selected.
+    taking = takingReveal ??= api.revealTake().catch(() => null)
     const reveal = await taking
+    // Nothing to show: a start from now on asks again, for a commit asked for meanwhile.
+    if (!reveal && takingReveal === taking) takingReveal = null
     if (mine !== startGen) return
     if (reveal) {
       choices = []
@@ -898,7 +901,7 @@ async function start(): Promise<void> {
     choices = []
     leaveRepo(errorMessage(error))
   } finally {
-    if (mine === startGen && takingReveal === taking) takingReveal = null
+    if (mine === startGen && taking && takingReveal === taking) takingReveal = null
   }
 }
 

@@ -274,14 +274,26 @@ test('a view the panel picks takes the tab out of a note\'s original context', a
     write(root, 'b.txt', 'b\n', 'add b')
     const added = await worker.request('notes.add', { root, branch: 'feature', head: A, view: { from, to: A }, draft: noteOn(root, A, 'a.txt', 3) })
     assert.ok(added.ok && added.note)
-    assert.equal((await worker.request('notes.open', { root, id: added.note.id })).ok, true)
-    assert.equal((await worker.request('diff.state', { root }))?.historical, true)
-    // The whole branch on the next HEAD keeps the context, as before.
+    const state = () => worker.request('diff.state', { root })
+    const id = added.note.id
+    const open = async () => assert.equal((await worker.request('notes.open', { root, id })).ok, true)
+    // In the whole branch: the next HEAD (the whole branch again) keeps the context, as before; a view leaves it.
+    await open()
+    assert.equal((await state())?.historical, true)
     await worker.request('review.diffRefresh', { root, branch: 'feature', view: null })
-    assert.equal((await worker.request('diff.state', { root }))?.historical, true)
+    assert.equal((await state())?.historical, true)
     await worker.request('review.diffRefresh', { root, branch: 'feature', view: { from, to: A } })
-    const tab = await worker.request('diff.state', { root })
-    assert.ok(!tab?.historical && tab?.view?.to === A)
+    assert.ok(!(await state())?.historical && (await state())?.view?.to === A)
+    // In a view: the same view sent again keeps the context; the whole branch leaves it.
+    await open()
+    await worker.request('review.diffRefresh', { root, branch: 'feature', view: { from, to: A } })
+    assert.equal((await state())?.historical, true)
+    await worker.request('review.diffRefresh', { root, branch: 'feature', view: null })
+    assert.ok(!(await state())?.historical && !(await state())?.view)
+    // A refresh naming no view (a tab asking to be built anew) leaves the view the panel picked.
+    await worker.request('review.diffRefresh', { root, branch: 'feature', view: { from, to: A } })
+    await worker.request('review.diffRefresh', { root, branch: 'feature' })
+    assert.equal((await state())?.view?.to, A)
   } finally {
     await worker.deactivate()
     rmSync(root, { recursive: true, force: true })

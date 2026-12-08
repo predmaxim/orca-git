@@ -393,8 +393,8 @@ export function mountNotes(options: {
     refill?.()
   }
 
-  /** Asks the worker to show this tab at the current HEAD, with the view it has (none: the whole branch). */
-  const rebuild = () => void api.refreshReviewDiff(root, undefined, view ?? null).catch(() => undefined)
+  /** Asks the worker to show this tab at the current HEAD, with the view the panel has now: the tab names none. */
+  const rebuild = () => void api.refreshReviewDiff(root).catch(() => undefined)
   async function load(): Promise<void> {
     const mine = ++loads
     let list: Awaited<ReturnType<typeof api.reviewNotes>> | undefined

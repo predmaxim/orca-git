@@ -147,7 +147,7 @@ async function run() {
   const notesButton = () => box.querySelector('.review-btn:not(.primary)')
   expect(notesButton() && !notesButton().classList.contains('notes-warn') && !notesButton().title.includes('could not be loaded'), 'a tab on an older HEAD says nothing until it is built anew: ' + notesButton()?.title)
   expect(calls.some(([name, i]) => name==='drafts.place' && i.root==='/stale'), 'the stale tab placed its draft')
-  expect(calls.some(([name, i]) => name==='review.diffRefresh' && i.root==='/stale' && i.view===null), 'a tab on an older HEAD asks to be built anew')
+  expect(calls.some(([name, i]) => name==='review.diffRefresh' && i.root==='/stale' && !('view' in i)), 'a tab on an older HEAD asks to be built anew')
   stale.dispose()
   const broken = mountDiff(box, {...options, root:'/broken', review:true, branch:'topic', head:file.to})
   await frame()
