@@ -1,0 +1,215 @@
+// Review views of one commit or a run, picked in the Commits section. Only the Orca host/worker boundary is faked.
+const root = '/project'
+// Distinct in their first 8 characters, as the short hashes the panel shows.
+const hash = (n) => n.toString(16).padStart(2, '0').repeat(20)
+const short = (h) => h.slice(0, 8)
+const commit = (n, parents, subject = 'commit ' + n) => ({ hash: hash(n), parents: parents.map(hash), author: 'A', committer: 'A', authorTime: 1, commitTime: 1, email: 'a@e', refs: [], subject })
+// Newest first. 6 is a branch commit without parents; 10 and 11 are the base below the branch.
+const log = [commit(1, [2]), commit(2, [3]), commit(3, [4]), commit(4, [5]), commit(5, [6]), commit(6, []), commit(10, [11]), commit(11, [])]
+const branch = log.slice(0, 6).map((c) => c.hash)
+const reviewing = new Set([root])
+const calls = []
+let reveal = null, holdView = null, panel, listeners
+const repo = () => ({ root, workspaceId: root, name: 'project', head: { hash: branch[0], branch: 'feature' }, operation: null, todoOnly: false, autostashOnly: false })
+const wholeBranch = () => ({ branch: 'feature', base: 'origin/main', from: hash(10), head: branch[0], hashes: [...branch], files: [{ path: 'src/all.ts', status: 'M', from: hash(10), to: branch[0] }] })
+/** rev-list to ^from over first parents. */
+function between({ from, to }) {
+  const hashes = []
+  for (let c = log.find((r) => r.hash === to); c && c.hash !== from; c = log.find((r) => r.hash === c.parents[0])) hashes.push(c.hash)
+  return hashes
+}
+
+window.bridge = () => {
+  listeners = {}
+  return {
+    locale: 'en', on(name, fn) { listeners[name] = fn; if (name === 'workspace.changed') fn({ context: { workspaceId: root, branch: 'feature', displayName: 'project' } }) },
+    plugin: {
+      on(name, fn) { listeners[name] = fn },
+      async request(name, arg) {
+        calls.push([name, arg])
+        if (name === 'reveal.take') { const target = reveal; reveal = null; return target }
+        if (name === 'repo.resolve') return { ok: true, repo: repo() }
+        if (name === 'repo.refs') return { head: repo().head, locals: [{ name: 'feature', full: 'refs/heads/feature', hash: branch[0] }], remotes: [], tags: [], users: [], me: null }
+        if (name === 'repo.watch') return { ok: true }
+        if (name === 'log.page') return { commits: log.slice(arg.skip, arg.skip + (arg.limit ?? 48)), hasMore: false }
+        if (name === 'log.selectionDepth') return arg.skip
+        if (name === 'review.mode') {
+          if (arg.active === true) reviewing.add(arg.root)
+          if (arg.active === false) reviewing.delete(arg.root)
+          return { active: reviewing.has(arg.root) }
+        }
+        if (name === 'review.snapshot') {
+          if (!arg.view) return wholeBranch()
+          if (holdView) { const wait = holdView; holdView = null; await wait }
+          if (!branch.includes(arg.view.to)) return { ...wholeBranch(), gone: true }
+          const hashes = between(arg.view)
+          const subject = hashes.length === 1 ? { subject: log.find((c) => c.hash === arg.view.to).subject } : {}
+          return { ...wholeBranch(), files: [{ path: 'src/view-' + short(arg.view.to) + '.ts', status: 'M', from: arg.view.from, to: arg.view.to }], view: { from: arg.view.from, to: arg.view.to, hashes, ...subject } }
+        }
+        if (name === 'review.diffRefresh' || name === 'review.diffOpen') return { ok: true }
+        if (name === 'notes.review') return { notes: [], legacy: [] }
+        if (name === 'drafts.paths') return []
+        if (name === 'notes.list') return { notes: [] }
+        if (name === 'selection.files') return [{ path: 'a.ts', status: 'A', from: null, to: arg.hashes[0] }]
+        if (name === 'commit.details') {
+          const c = log.find((r) => r.hash === arg.hash)
+          return { hash: arg.hash, author: 'A', email: 'a@e', authorTime: 1, committer: 'A', committerEmail: 'a@e', commitTime: 1, parents: c.parents, branches: [], message: c.subject }
+        }
+        throw Error(name)
+      }
+    }
+  }
+}
+
+const $ = (s) => panel.contentDocument.querySelector(s)
+const expect = (ok, message) => { if (!ok) throw Error(message) }
+const pause = (ms) => new Promise((done) => setTimeout(done, ms))
+async function until(fn, reason) {
+  const end = performance.now() + 1800
+  while (!fn()) {
+    if (performance.now() > end) throw Error(reason)
+    await pause(16)
+  }
+}
+function mount() {
+  panel?.remove()
+  panel = document.createElement('iframe')
+  panel.style = 'width:800px;height:900px'
+  panel.src = '/src/ui/panel.html'
+  document.body.append(panel)
+}
+const at = (h) => log.findIndex((c) => c.hash === h)
+const row = (h) => $(`.row[data-index="${at(h)}"]`)
+const mouse = (h, keys = {}) => row(h).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, ...keys }))
+const key = (type, name, repeat = false) => $('.viewport').dispatchEvent(new KeyboardEvent(type, { key: name, repeat, bubbles: true }))
+const file = (path) => $(`.file[data-key="${path}"]`)
+const viewFile = (h) => file('src/view-' + short(h) + '.ts')
+const toggle = () => $('.toolbar button[aria-label="Review"]')
+const summary = () => $('.col-section[data-section="files"] .sec-summary').textContent
+const wholeButton = () => $('.col-section[data-section="files"] .sec-head button[aria-label="Whole branch"]')
+const newCommits = () => $('.col-section[data-section="files"] .review-new')
+const views = () => calls.filter(([name, input]) => name === 'review.snapshot' && input.view).map(([, input]) => input.view)
+const refreshes = () => calls.filter(([name]) => name === 'review.diffRefresh').map(([, input]) => input)
+const isView = (view, from, to) => view?.from === hash(from) && view?.to === hash(to)
+const open = (id) => { if ($(`.col-section[data-section="${id}"]`).classList.contains('collapsed')) $(`.col-section[data-section="${id}"] .sec-toggle`).click() }
+
+async function run() {
+  mount()
+  await until(() => file('src/all.ts') && toggle()?.getAttribute('aria-pressed') === 'true', 'review opens on the whole branch')
+  expect(wholeButton()?.hidden && !newCommits()?.classList.contains('show'), 'the whole branch has no Whole branch button and no banner')
+  open('commits'); open('details')
+  await until(() => row(hash(11)), 'the branch and its base are listed')
+
+  // 1. A click on a branch commit shows it, from its first parent.
+  mouse(hash(2))
+  // Rows redraw on the next animation frame.
+  await until(() => viewFile(hash(2)) && row(hash(2))?.classList.contains('in-view'), 'a click shows and frames the commit')
+  expect(isView(views().at(-1), 3, 2), 'the view runs from the first parent to the commit')
+  expect(summary().includes(`${short(hash(2))} «commit 2»`), 'Files names the commit: ' + summary())
+  expect(!wholeButton().hidden, 'Whole branch is offered in a view')
+  expect(row(hash(2)).classList.contains('in-view') && row(hash(2)).getAttribute('aria-selected') === 'true', 'the commit of the view is framed')
+  expect(!row(hash(1)).classList.contains('in-view') && row(hash(1)).classList.contains('selected'), 'another branch commit keeps the branch highlight only')
+
+  // 2. Shift-click takes a run; Ctrl-click acts as a click.
+  mouse(hash(3), { shiftKey: true })
+  await until(() => isView(views().at(-1), 4, 2) && summary().includes(`${short(hash(3))}…${short(hash(2))} · 2 commits`), 'shift-click shows a run')
+  await until(() => row(hash(3))?.classList.contains('in-view') && row(hash(2))?.classList.contains('in-view'), 'both commits of the run are framed')
+  mouse(hash(1), { ctrlKey: true })
+  await until(() => isView(views().at(-1), 2, 1) && viewFile(hash(1)), 'ctrl-click shows one commit')
+
+  // 3. A base commit is described, not reviewed. A refresh (the frame got focus) may ask for the same view again.
+  let count = views().length
+  mouse(hash(10))
+  await until(() => $('.sec-body.details')?.textContent.includes('commit 10'), 'the details show the base commit')
+  await pause(100)
+  expect(views().slice(count).every((view) => isView(view, 2, 1)) && viewFile(hash(1)), 'a base commit keeps the view')
+
+  // 4. A held arrow loads one view, when the key comes up; a late answer of the view it passed is dropped.
+  mouse(hash(1))
+  await until(() => views().length > count, 'click before the arrows')
+  count = views().length
+  let release
+  holdView = new Promise((done) => { release = done })
+  key('keydown', 'ArrowDown')
+  await until(() => views().slice(count).some((view) => isView(view, 3, 2)) && !holdView, 'a single press loads its view')
+  // A focus refresh may ask again for the view before the press or after it; any other is a commit the held key passed.
+  const passed = () => views().slice(count).filter((view) => !isView(view, 2, 1) && !isView(view, 3, 2))
+  for (let i = 0; i < 3; i++) key('keydown', 'ArrowDown', true)
+  await pause(100)
+  expect(!passed().length, 'a held arrow loads no view while held')
+  key('keyup', 'ArrowDown')
+  await until(() => passed().length && viewFile(hash(5)), 'the commit the arrow stopped on loads')
+  expect(passed().every((view) => isView(view, 6, 5)), 'only the view of the last commit reached loads')
+  release()
+  await pause(100)
+  expect(viewFile(hash(5)) && summary().includes(short(hash(5))), 'a late answer of a passed view must not replace the new one')
+
+  // 5. A row without parents keeps the view.
+  count = views().length
+  mouse(hash(6))
+  await pause(100)
+  expect(views().slice(count).every((view) => isView(view, 6, 5)) && viewFile(hash(5)) && !$('.banner.show.error'), 'a commit without parents must not change the view')
+
+  // 6. A new HEAD keeps the view and offers the new commit.
+  const refreshCount = refreshes().length
+  log.unshift(commit(20, [1], 'Refactor'))
+  branch.unshift(hash(20))
+  listeners['repo.changed']({ root })
+  await until(() => newCommits()?.classList.contains('show'), 'a new commit shows the banner')
+  expect(newCommits().textContent.includes(`New commit ${short(hash(20))} «Refactor»`), 'the banner names the new commit: ' + newCommits().textContent)
+  expect(refreshes().length === refreshCount && viewFile(hash(5)), 'a new HEAD must not move the view or rebuild the tab')
+  ;[...newCommits().querySelectorAll('button')].find((b) => b.textContent === 'Show').click()
+  await until(() => viewFile(hash(20)), 'Show opens the new commits')
+  expect(isView(views().at(-1), 1, 20) && !newCommits().classList.contains('show'), 'Show runs from the old HEAD to the new one')
+  expect(refreshes().at(-1)?.view?.to === hash(20), 'the tab follows the picked view')
+
+  // 7. Esc and Whole branch go back to the whole branch.
+  $('.viewport').focus()
+  key('keydown', 'Escape')
+  await until(() => file('src/all.ts') && wholeButton().hidden, 'Esc shows the whole branch')
+  expect(calls.findLast(([name]) => name === 'review.snapshot')[1].view === undefined && refreshes().at(-1).view === null, 'Esc asks for the whole branch')
+  await until(() => !$('.row.in-view'), 'no frame in the whole branch')
+  mouse(hash(2))
+  await until(() => viewFile(hash(2)), 'a view again')
+  wholeButton().click()
+  await until(() => file('src/all.ts') && wholeButton().hidden && refreshes().at(-1).view === null, 'Whole branch shows the whole branch')
+
+  // 8. A view whose commit left the branch comes back as the whole branch.
+  mouse(hash(2))
+  await until(() => viewFile(hash(2)), 'a view to amend')
+  log[at(hash(2))] = commit(30, [3], 'commit 2 amended')
+  branch[branch.indexOf(hash(2))] = hash(30)
+  log[at(hash(1))].parents = [hash(30)]
+  listeners['repo.changed']({ root })
+  await until(() => file('src/all.ts') && wholeButton().hidden, 'a gone view shows the whole branch')
+  expect($('.banner.show')?.textContent.includes(`Commit ${short(hash(2))} is no longer in the branch: showing the whole branch`), 'the banner says the commit left')
+
+  // 9. The tab opened a thread in the whole branch: the panel leaves its view, the tab is left alone.
+  mouse(hash(3))
+  await until(() => viewFile(hash(3)), 'a view the tab leaves')
+  const before = refreshes().length
+  listeners['review.view']({ root, view: null })
+  await until(() => file('src/all.ts') && wholeButton().hidden, 'review.view shows the whole branch')
+  await pause(100)
+  expect(refreshes().length === before, 'review.view must leave the tab to the worker')
+
+  // 10. A new frame restores the view.
+  mouse(hash(4))
+  await until(() => viewFile(hash(4)), 'a view to restore')
+  count = views().length
+  mount()
+  await until(() => viewFile(hash(4)) && views().length > count, 'a new frame restores the view')
+  expect(isView(views().at(-1), 5, 4) && !wholeButton().hidden, 'the restored view is the same')
+
+  // 11. Workflow shows a branch commit in its view while review is on; a commit outside the branch opens the journal.
+  reveal = { repo: repo(), hash: hash(3), parent: hash(4) }
+  mount()
+  await until(() => viewFile(hash(3)) && row(hash(3))?.classList.contains('cursor'), 'Workflow opens the commit in its view')
+  expect(toggle().getAttribute('aria-pressed') === 'true' && isView(views().at(-1), 4, 3), 'review stays on with the view of the commit')
+  expect(!$('.col-section[data-section="commits"]').classList.contains('collapsed'), 'Commits open for the revealed commit')
+  reveal = { repo: repo(), hash: hash(10), parent: hash(11) }
+  mount()
+  await until(() => toggle()?.getAttribute('aria-pressed') === 'false' && row(hash(10))?.classList.contains('selected') && file('a.ts'), 'a commit outside the branch opens in the journal')
+  expect(!reviewing.has(root), 'review is off for a commit outside the branch')
+}
+run().then(() => 'ok', (error) => String(error.stack)).then((body) => fetch('/result', { method: 'POST', body }))

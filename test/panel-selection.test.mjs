@@ -62,3 +62,4 @@ async function run(t, script) {
 }
 
 test('only a review diff shows its current, outdated and legacy discussions', (t) => run(t, 'review-diff'))
+test('a review view of a commit or a run follows clicks, keys, new commits and Workflow, and survives a fresh frame', (t) => run(t, 'commit-view'))

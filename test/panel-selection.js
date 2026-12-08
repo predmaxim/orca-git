@@ -50,7 +50,7 @@ window.bridge = () => {
         if (name === 'notes.review') {
           const note = { id: 'review-note', path: 'src/one.ts', reviewPath: 'src/one.ts', side: 'new', start: { line: 1, col: 0 },
             end: { line: 1, col: 1 }, rev: hash(1), messages: [{ id: 'msg', author: 'user', at: 1, body: 'check this file' }] }
-          return { notes: [note, ...Array.from({ length: 55 }, (_, i) => ({ ...note, id: 'note-' + i })), { ...note, id: 'outdated', outdated: true }], legacy: [] }
+          return { notes: [note, ...Array.from({ length: 55 }, (_, i) => ({ ...note, id: 'note-' + i })), { ...note, id: 'outdated', outdated: true, reviewPath: undefined }], legacy: [] }
         }
         if (name === 'drafts.paths') return ['src/one.ts']
         if (name === 'selection.files') {
@@ -193,7 +193,6 @@ async function run() {
   $('.search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
   await until(() => $('.row[data-index="0"]') && !$('.row[data-index="1"]'), 'review filters affect the log')
   expect(file('src/one.ts') && file('src/tip1.ts'), 'full branch files survive filtering')
-  mouse(0)
   file('src/one.ts').click()
   expect(reviewOpened === 1, 'opens the live review diff')
   $('.ft').scrollTop = 720
