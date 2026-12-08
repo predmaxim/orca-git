@@ -9,7 +9,7 @@ const log = [commit(1, [2]), commit(2, [3]), commit(3, [4]), commit(4, [5]), com
 const branch = log.slice(0, 6).map((c) => c.hash)
 const reviewing = new Set([root])
 const calls = []
-let reveal = null, holdView = null, panel, listeners
+let reveal = null, holdView = null, refuse = false, panel, listeners
 const repo = () => ({ root, workspaceId: root, name: 'project', head: { hash: branch[0], branch: 'feature' }, operation: null, todoOnly: false, autostashOnly: false })
 const wholeBranch = () => ({ branch: 'feature', base: 'origin/main', from: hash(10), head: branch[0], hashes: [...branch], files: [{ path: 'src/all.ts', status: 'M', from: hash(10), to: branch[0] }] })
 /** rev-list to ^from over first parents. */
@@ -46,6 +46,8 @@ window.bridge = () => {
           const subject = hashes.length === 1 ? { subject: log.find((c) => c.hash === arg.view.to).subject } : {}
           return { ...wholeBranch(), files: [{ path: 'src/view-' + short(arg.view.to) + '.ts', status: 'M', from: arg.view.from, to: arg.view.to }], view: { from: arg.view.from, to: arg.view.to, hashes, ...subject } }
         }
+        // The worker refuses a refresh named for a HEAD the branch has left.
+        if (name === 'review.diffRefresh' && refuse && arg.view) { refuse = false; return { ok: false, reason: 'The branch changed' } }
         if (name === 'review.diffRefresh' || name === 'review.diffOpen') return { ok: true }
         if (name === 'notes.review') return { notes: [], legacy: [] }
         if (name === 'drafts.paths') return []
@@ -162,6 +164,15 @@ async function run() {
   await until(() => viewFile(hash(20)), 'Show opens the new commits')
   expect(isView(views().at(-1), 1, 20) && !newCommits().classList.contains('show'), 'Show runs from the old HEAD to the new one')
   expect(refreshes().at(-1)?.view?.to === hash(20), 'the tab follows the picked view')
+  // The agent committed before the tab took the picked view: the next HEAD sends the view again.
+  refuse = true
+  mouse(hash(2))
+  await until(() => viewFile(hash(2)) && !refuse, 'the tab refuses the picked view')
+  count = refreshes().length
+  log.unshift(commit(21, [20], 'Rename'))
+  branch.unshift(hash(21))
+  listeners['repo.changed']({ root })
+  await until(() => refreshes().slice(count).some((input) => isView(input.view, 3, 2)), 'a view the tab refused must be sent again on the next HEAD')
 
   // 7. Esc and Whole branch go back to the whole branch.
   $('.viewport').focus()

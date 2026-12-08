@@ -60,6 +60,8 @@ let reviewHashes = new Set<string>()
 let reviewView: ReviewView | null = null
 /** The branch when the view was picked: commits it has since are new to the view. */
 let viewBase: { head: string; hashes: Set<string> } | null = null
+/** The view the Diff tab last took from a refresh; a view it refused (the agent committed first) is sent again on the next HEAD. */
+let tabView: ReviewView | undefined
 /** The commits of the view the files are of, framed in the log. */
 let viewHashes = new Set<string>()
 let reviewDrafts = new Set<string>()
@@ -1495,10 +1497,16 @@ async function loadReviewFiles(restore?: PanelView, refreshTab = true, picked = 
     updateDetails()
     void loadReviewNotes(root, next)
     // A view has the same files at any HEAD: a new commit leaves it, and its tab, as they are.
-    const pinned = next.view && sameView(previous?.view, next.view)
-    if ((previous || picked) && !pinned && refreshTab) void api.refreshReviewDiff(root, next, viewOf(next) ?? null).catch((error) => {
-      if (token === filesToken) showBanner(errorMessage(error), 'error')
-    })
+    const pinned = next.view && sameView(previous?.view, next.view) && sameView(tabView, next.view)
+    if ((previous || picked) && !pinned && refreshTab) {
+      const shown = viewOf(next)
+      tabView = undefined
+      void api.refreshReviewDiff(root, next, shown ?? null).then((result) => {
+        if (result.ok) tabView = shown
+      }, (error) => {
+        if (token === filesToken) showBanner(errorMessage(error), 'error')
+      })
+    }
   } catch (error) {
     if (token !== filesToken) return
     snapshot = null
@@ -1514,6 +1522,7 @@ async function loadReviewFiles(restore?: PanelView, refreshTab = true, picked = 
     renderFilesNote(errorMessage(error))
     renderRows()
     updateDetails()
+    tabView = undefined
     void api.refreshReviewDiff(root).catch(() => undefined)
   }
 }
