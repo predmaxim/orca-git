@@ -315,17 +315,20 @@ export async function reviewThreads(git: Git, all: ReviewNote[], review: { branc
   return { notes, legacy }
 }
 
+/** changedBy's answers by the note's lines, version and HEAD: they never change for the same objects; null when none was found. */
+const changes = new Map<string, string | null>()
+
 /**
  * Per outdated new-side note with a version: the newest commit from it to `head` changing its path so that its lines carry onto
  * the commit's old side and not onto its new one, for "Outdated · changed in Y" and the agent. None when git refuses (a version
  * it does not know) or no commit does. One `git log` per note.
  */
-/** changedBy's answers by the note's lines, version and HEAD: they never change for the same objects; null when none was found. */
-const changes = new Map<string, string | null>()
-
 export async function changedBy(git: Git, notes: ReviewNote[], head: string, cache: Map<string, Hunk[] | null>): Promise<Map<string, string>> {
   const found = new Map<string, string>()
   if (!hex(head)) return found
+  // An answer worked out while git failed (a diff killed, a blob not read) is not remembered: the next call asks again.
+  let failed = false
+  const watched: Git = Object.assign(Object.create(git), { run: async (...args: Parameters<Git['run']>) => { const run = await git.run(...args); if (!run.ok) failed = true; return run } })
   for (const note of notes) {
     const version = noteVersion(note)
     // shortcut: an old-side note gets "Outdated" without a commit; look for one when that is asked for.
@@ -336,10 +339,11 @@ export async function changedBy(git: Git, notes: ReviewNote[], head: string, cac
       if (known) found.set(note.id, known)
       continue
     }
+    failed = false
     // --ancestry-path: only descendants of the version, not a branch merged in that forked before it. --encoding as in findNoteCommit.
-    const history = await git.run(['log', '--encoding=UTF-8', '--format=%H', '--raw', '--no-abbrev', '-z', '-M', '--diff-merges=first-parent', '--ancestry-path', head, `^${version}`, '--', `:(literal)${note.path}`])
+    const history = await watched.run(['log', '--encoding=UTF-8', '--format=%H', '--raw', '--no-abbrev', '-z', '-M', '--diff-merges=first-parent', '--ancestry-path', head, `^${version}`, '--', `:(literal)${note.path}`])
     if (!history.ok) continue
-    const carry = (blob?: string) => blob ? carryOnto(git, note.blob, blob, note.start.line, note.end.line, cache) : null
+    const carry = (blob?: string) => blob ? carryOnto(watched, note.blob, blob, note.start.line, note.end.line, cache) : null
     // Newest first, per commit: `<hash>\0`, then its `--raw` records, as findNoteCommit reads them.
     const fields = history.stdout.split('\0')
     for (let i = 0; HASH.test(fields[i] ?? ''); ) {
@@ -349,6 +353,8 @@ export async function changedBy(git: Git, notes: ReviewNote[], head: string, cac
       const file = parseRaw(fields.slice(start, i).join('\0')).find((f) => (f.oldPath ?? f.path) === note.path)
       if (file && await carry(file.oldBlob) && !(await carry(file.newBlob))) { found.set(note.id, hash); break }
     }
+    // No label beats a wrong one: a diff that failed reads as "does not carry".
+    if (failed) { found.delete(note.id); continue }
     if (changes.size >= 1000) changes.clear()
     changes.set(key, found.get(note.id) ?? null)
   }

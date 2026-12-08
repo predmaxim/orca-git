@@ -342,6 +342,12 @@ test('changedBy names the last commit that stopped the lines from carrying', asy
   commit('D', { 'a.txt': text(...SIX) })
   const e = commit('E', { 'a.txt': text('a', 'b', 'Z', 'd', 'e', 'f') })
   assert.deepEqual(await changedBy(git, [outdated], e, new Map()), new Map([['n1', e]]))
+  // An answer worked out while git failed is neither given nor remembered.
+  const f = commit('F', { 'b.txt': text('other') })
+  const flaky = Object.assign(Object.create(git), { run: async (args: string[], options?: any) => args[0] === 'diff' ? { ...(await git.run(args, options)), ok: false } : git.run(args, options) })
+  assert.deepEqual(await changedBy(flaky, [outdated], f, new Map()), new Map())
+  await assert.rejects(changedBy(blind, [outdated], f, new Map()), /ran git/)
+  assert.deepEqual(await changedBy(git, [outdated], f, new Map()), new Map([['n1', e]]))
   // Only an outdated note of the new side gets one.
   assert.deepEqual(await changedBy(git, [n1, { ...outdated, side: 'old' }], e, new Map()), new Map())
 })
