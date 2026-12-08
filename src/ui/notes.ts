@@ -915,8 +915,9 @@ export function mountNotes(options: {
       void change(n.id, api.noteResolve(root, n.id, yes)).then(() => refocus(n.id, '.d-note-toggle'))
     }
     const toggle = resolved ? action('undo', 'noteReopen', () => resolve(false)) : action('check', 'noteResolve', () => resolve(true))
-    // Where the view placed it: on the old side its commit rewrote, or in code the branch has changed since.
-    const placed = [
+    // Where the view placed it: on the old side its commit rewrote, or in code the branch has changed since. The tab notes.open
+    // shows a note in is its original context, as before.
+    const placed = options.historical ? [] : [
       n.changedHere ? label((options.view?.count ?? 0) > 1 ? 'noteChangedHereRun' : 'noteChangedHere') : null,
       n.outdated ? outdatedLabel(n, true) : null
     ]
@@ -1227,9 +1228,9 @@ export function mountNotes(options: {
           'span',
           { class: 'notes-where' },
           h('span', { class: 'path', title: `${n.path}:${lineSpan(n)}` }, `${n.path}:${lineSpan(n)}`),
-          label(n.side === 'old' ? 'noteSideOld' : 'noteSideNew'),
+          label(placedSide(n) === 'old' ? 'noteSideOld' : 'noteSideNew'),
           ...labels(n),
-          n.outdated ? outdatedLabel(n, false) : null,
+          n.outdated ? outdatedLabel(n, true) : null,
           elsewhere ? h('span', { class: 'd-label', title: t('noteNotInViewTip') }, t('noteNotInView')) : null,
           h('span', { class: 'muted' }, t('noteMessages', { count: n.messages.length }))
         ),

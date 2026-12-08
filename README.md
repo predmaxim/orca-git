@@ -72,8 +72,8 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   `c3d4e5f…e5f6a7b · 3 commits` for a run); **Whole branch** beside it, or Esc in Commits, goes back. A
   commit below the branch (its base) only shows its details. The view stays put while the agent commits:
   a banner in Files says "New commit 9a8b7c6 «Refactor»" (or "New commits: 3"), and **Show** opens the
-  commits made since the view was picked, from the parent of the oldest one, so an amended HEAD opens
-  alone. When a commit of the view leaves the branch (amend, rebase),
+  commits made since the view was picked, down HEAD's first parents to the first commit the view already
+  had, so an amended HEAD opens alone and a merged side branch adds nothing reviewed before. When a commit of the view leaves the branch (amend, rebase),
   the panel says so and shows the whole branch; notes and drafts stay. The view comes back with Review's
   other choices for the worktree and branch. Files lists and marks only the notes the view shows.
 - **Details section**: one row per selected commit (short hash, title, author); click a row to expand

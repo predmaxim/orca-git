@@ -337,6 +337,28 @@ test('a note added on the shown HEAD survives a new commit', async () => {
   }
 })
 
+test('the whole branch refuses notes and drafts for a HEAD the branch grew past, a view takes them', async () => {
+  const root = fixture()
+  const worker = await mountWorker(main, { host: host(root) })
+  try {
+    const from = feature(root)
+    await worker.request('review.mode', { root, active: true })
+    const A = write(root, 'a.txt', SIX, 'add a')
+    const shown = write(root, 'b.txt', 'b\n', 'add b')
+    write(root, 'a.txt', SIX.replace('3', 'three'), 'edit a')
+    const anchor = { ...noteOn(root, shown, 'a.txt', 1), quote: undefined, body: undefined }
+    // The cards of a whole-branch tab still on `shown` would land on the newer file's lines.
+    await assert.rejects(worker.request('notes.review', { root, branch: 'feature', head: shown }), /changed/i)
+    await assert.rejects(worker.request('drafts.place', { root, branch: 'feature', head: shown, anchors: [{ anchor, branch: 'feature' }] }), /changed/i)
+    const view = { from, to: A }
+    assert.ok((await worker.request('notes.review', { root, branch: 'feature', head: shown, view })).notes)
+    assert.equal((await worker.request('drafts.place', { root, branch: 'feature', head: shown, view, anchors: [{ anchor, branch: 'feature' }] })).length, 1)
+  } finally {
+    await worker.deactivate()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('notes.review in a view hides newer notes and names the commit that outdated a note', async () => {
   const root = fixture()
   const worker = await mountWorker(main, { host: host(root) })

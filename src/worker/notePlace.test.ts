@@ -336,6 +336,9 @@ test('changedBy names the last commit that stopped the lines from carrying', asy
   const { changedBy } = await import('./notePlace.ts')
   const outdated = { ...n1, outdated: true as const }
   assert.deepEqual(await changedBy(git, [outdated], c, new Map()), new Map([['n1', b]]))
+  // The same lines, version and HEAD are answered without git.
+  const blind = Object.assign(Object.create(git), { run: async () => { throw new Error('ran git') } })
+  assert.deepEqual(await changedBy(blind, [outdated], c, new Map()), new Map([['n1', b]]))
   commit('D', { 'a.txt': text(...SIX) })
   const e = commit('E', { 'a.txt': text('a', 'b', 'Z', 'd', 'e', 'f') })
   assert.deepEqual(await changedBy(git, [outdated], e, new Map()), new Map([['n1', e]]))

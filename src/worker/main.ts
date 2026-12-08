@@ -779,8 +779,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     return snapshot
   }
 
-  /** `review` showing `view`, or the whole branch without one; refused when the view is no longer valid. */
-  const viewOf = async (git: Git, review: HeadReview, view: unknown) => {
+  /**
+   * `review` showing `view`, or the whole branch without one; refused when the view is no longer valid. `head`: the HEAD the
+   * frame shows. A view has the same files at any HEAD; the whole branch at an older one is not the current files, so it is refused.
+   */
+  const viewOf = async (git: Git, review: HeadReview, view: unknown, head?: string) => {
+    if (view == null && head !== undefined && head !== review.head) throw new Error(t('reviewRangeChanged'))
     const shown = view == null ? review : await readReviewView(git, review, view)
     if (!shown) throw new Error(t('reviewRangeChanged'))
     return shown
@@ -789,7 +793,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   handle('notes.review', async ({ root, branch, head, view }) => {
     const git = await gitFor(root)
     const review = await checkedReview(git, branch, head)
-    const shown = await viewOf(git, review, view)
+    const shown = await viewOf(git, review, view, head)
     let warning = await ingestWarning(git.root)
     const stored = await listNotes(orca.storage, git.root)
     const { notes: placed, legacy } = await reviewThreads(git, stored, review, blobPairs, shown.view && { to: shown.view.to, files: shown.files })
@@ -815,7 +819,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const git = await gitFor(root)
     const review = await checkedReview(git, branch, head)
     if (!Array.isArray(anchors) || anchors.length > MAX_DRAFTS) throw new Error(t('noteInvalid'))
-    const shown = await viewOf(git, review, view)
+    const shown = await viewOf(git, review, view, head)
     return Promise.all(anchors.map(async (d) => {
       const anchor = checkDraft({ ...d.anchor, quote: '', body: 'draft' })
       if (!anchor) return {}

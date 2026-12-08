@@ -20,6 +20,8 @@ async function run() {
     if (name==='range.diff' && input.path==='b.txt') return {path:'b.txt',hunks:[{oldStart:1,newStart:1,section:'',text:' a\n b\n-c\n+C\n d\n e'}]}
     if (name==='range.diff') return {path:file.path,hunks:[{oldStart:0,newStart:1,section:'',text:'+x'}]}
     if (name==='notes.review' && input.view) return {notes:viewNotes,legacy:[]}
+    // notes.open shows the outdated note in its original context: no labels of a view there.
+    if (name==='notes.review' && input.root==='/hist') return {notes:[{...note,id:'src',outdated:true,changedBy:'b'.repeat(40)}],legacy:[]}
     // The outdated thread went out once: Send all leaves it to its own button.
     if (name==='notes.review') return {notes:[{...note,id:'current',reviewPath:file.path},{...note,id:'old',outdated:true,messages:[{id:'s',author:'user',body:'first',at:0,sentAt:1},...note.messages]}],legacy:[{...note,id:'legacy'}]}
     if (name==='drafts.place') return input.anchors.map(() => ({}))
@@ -105,6 +107,9 @@ async function run() {
   await frame()
   const other = [...document.querySelectorAll('.notes-list .notes-item')].find(el => el.textContent.includes('c.txt'))
   expect(other?.textContent.includes('Not in this view'), 'a thread not in this view says so in the list')
+  const listed = (text) => [...document.querySelectorAll('.notes-list .notes-item')].find(el => el.querySelector('.path')?.textContent===text)
+  expect(listed('b.txt:3')?.textContent.includes('old'), 'the list names the side a view placed a note on')
+  expect(listed('b.txt:5')?.textContent.includes('Outdated · changed in bbbbbbbb'), 'the Outdated group names the commit that changed the lines')
   other.querySelector('.notes-open').click()
   await frame()
   expect(calls.some(([name, i]) => name==='review.whole' && i.root==='/view' && i.id==='elsewhere'), 'a click on a thread not in this view opens it in the whole branch')
@@ -124,5 +129,11 @@ async function run() {
   await frame()
   expect(input('notes.add').length===1 && JSON.stringify(input('notes.add')[0].view)===viewOnly, 'notes.add got the view')
   commit.dispose()
+  const hist = mountDiff(box, {...options, root:'/hist', review:true, branch:'topic', head:file.to, historical:true, source:'src'})
+  await frame()
+  await frame()
+  const source = box.querySelector('.d-note[data-id="src"]')
+  expect(source && !source.textContent.includes('changed in') && !source.textContent.includes('Outdated'), 'the original context of a note shows no labels of a view')
+  hist.dispose()
 }
 run().then(()=>fetch('/result',{method:'POST',body:'ok'}),error=>fetch('/result',{method:'POST',body:String(error.stack)}))

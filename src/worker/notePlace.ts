@@ -320,6 +320,9 @@ export async function reviewThreads(git: Git, all: ReviewNote[], review: { branc
  * the commit's old side and not onto its new one, for "Outdated · changed in Y" and the agent. None when git refuses (a version
  * it does not know) or no commit does. One `git log` per note.
  */
+/** changedBy's answers by the note's lines, version and HEAD: they never change for the same objects; null when none was found. */
+const changes = new Map<string, string | null>()
+
 export async function changedBy(git: Git, notes: ReviewNote[], head: string, cache: Map<string, Hunk[] | null>): Promise<Map<string, string>> {
   const found = new Map<string, string>()
   if (!hex(head)) return found
@@ -327,6 +330,12 @@ export async function changedBy(git: Git, notes: ReviewNote[], head: string, cac
     const version = noteVersion(note)
     // shortcut: an old-side note gets "Outdated" without a commit; look for one when that is asked for.
     if (!note.outdated || note.side !== 'new' || !version || !hex(note.blob)) continue
+    const key = [note.blob, note.start.line, note.end.line, note.path, version, head].join(' ')
+    const known = changes.get(key)
+    if (known !== undefined) {
+      if (known) found.set(note.id, known)
+      continue
+    }
     // --ancestry-path: only descendants of the version, not a branch merged in that forked before it. --encoding as in findNoteCommit.
     const history = await git.run(['log', '--encoding=UTF-8', '--format=%H', '--raw', '--no-abbrev', '-z', '-M', '--diff-merges=first-parent', '--ancestry-path', head, `^${version}`, '--', `:(literal)${note.path}`])
     if (!history.ok) continue
@@ -340,6 +349,8 @@ export async function changedBy(git: Git, notes: ReviewNote[], head: string, cac
       const file = parseRaw(fields.slice(start, i).join('\0')).find((f) => (f.oldPath ?? f.path) === note.path)
       if (file && await carry(file.oldBlob) && !(await carry(file.newBlob))) { found.set(note.id, hash); break }
     }
+    if (changes.size >= 1000) changes.clear()
+    changes.set(key, found.get(note.id) ?? null)
   }
   return found
 }
