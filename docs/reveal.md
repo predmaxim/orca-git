@@ -2,7 +2,8 @@
 
 Another program — the Workflow plugin's «Показать коммит в Git» — can ask the Git panel to show a commit: the panel opens
 the repository the commit is in and selects it in the Commits section. The files of the commit are listed as for any
-selected commit; no Diff tab opens.
+selected commit; no Diff tab opens. When Review is on and the commit is one of the reviewed branch, Review stays on and
+shows the view of that commit, as a click on its row would; otherwise Review turns off first.
 
 ## Why a file
 
