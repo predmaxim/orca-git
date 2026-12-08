@@ -45,7 +45,9 @@ async function run(t, script) {
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   const profile = await mkdtemp(join(tmpdir(), 'git-log-panel-test-'))
-  const browser = spawn(chromium, ['--headless', '--disable-gpu', '--disable-dev-shm-usage', '--no-first-run', '--no-default-browser-check',
+  // --disable-extensions: in a fresh profile an extension of the system Chromium (158, Omarchy) takes the page's visibility about
+  // 2.6 s in; a hidden page gets no animation frames, and the panel draws its rows in one, so steps after that waited for rows.
+  const browser = spawn(chromium, ['--headless', '--disable-gpu', '--disable-dev-shm-usage', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
     ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), '--user-data-dir=' + profile, 'http://127.0.0.1:' + server.address().port], { stdio: 'ignore' })
   const exited = new Promise((resolve) => browser.once('exit', resolve))
   const timer = setTimeout(() => result.reject(new Error('panel test timed out')), 20000)
