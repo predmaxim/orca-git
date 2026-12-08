@@ -203,9 +203,12 @@ async function run() {
 
   // 11. Workflow shows a branch commit in its view while review is on; a commit outside the branch opens the journal.
   reveal = { repo: repo(), hash: hash(3), parent: hash(4) }
+  count = refreshes().length
   mount()
   await until(() => viewFile(hash(3)) && row(hash(3))?.classList.contains('cursor'), 'Workflow opens the commit in its view')
   expect(toggle().getAttribute('aria-pressed') === 'true' && isView(views().at(-1), 4, 3), 'review stays on with the view of the commit')
+  // A fresh frame had no snapshot before the view: the open Diff tab still has to show the commit.
+  await until(() => refreshes().slice(count).some((input) => isView(input.view, 4, 3)), 'the Diff tab shows the revealed commit')
   expect(!$('.col-section[data-section="commits"]').classList.contains('collapsed'), 'Commits open for the revealed commit')
   reveal = { repo: repo(), hash: hash(10), parent: hash(11) }
   mount()

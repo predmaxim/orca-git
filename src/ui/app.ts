@@ -1313,7 +1313,7 @@ function setReviewView(view: ReviewView | null): void {
   viewBase = snapshot && view ? { head: snapshot.head, hashes: new Set(snapshot.hashes) } : null
   rememberView()
   renderViewBar()
-  void loadReviewFiles()
+  void loadReviewFiles(undefined, true, true)
 }
 
 const sameView = (a?: ReviewView, b?: ReviewView) => a?.from === b?.from && a?.to === b?.to
@@ -1450,8 +1450,11 @@ filesPane.addEventListener('scroll', (event) => {
   if (event.target === filesPane.firstElementChild && !pendingView) rememberView()
 }, true)
 
-/** `refreshTab`: false when the Diff tab already shows what the panel is about to (the worker opened it). */
-async function loadReviewFiles(restore?: PanelView, refreshTab = true): Promise<void> {
+/**
+ * `refreshTab`: false when the Diff tab already shows what the panel is about to (the worker opened it).
+ * `picked`: the user or Workflow chose the view, so the tab follows it even when no snapshot was loaded before.
+ */
+async function loadReviewFiles(restore?: PanelView, refreshTab = true, picked = false): Promise<void> {
   if (!repo || !reviewing) return
   const root = repo.root
   const token = ++filesToken
@@ -1493,7 +1496,7 @@ async function loadReviewFiles(restore?: PanelView, refreshTab = true): Promise<
     void loadReviewNotes(root, next)
     // A view has the same files at any HEAD: a new commit leaves it, and its tab, as they are.
     const pinned = next.view && sameView(previous?.view, next.view)
-    if (previous && !pinned && refreshTab) void api.refreshReviewDiff(root, next, viewOf(next) ?? null).catch((error) => {
+    if ((previous || picked) && !pinned && refreshTab) void api.refreshReviewDiff(root, next, viewOf(next) ?? null).catch((error) => {
       if (token === filesToken) showBanner(errorMessage(error), 'error')
     })
   } catch (error) {
