@@ -123,6 +123,8 @@ const key = (name: string, what: MessageKey) => h('span', null, h('kbd', null, n
 const where = (n: Pick<ReviewNote, 'side' | 'start' | 'end'>) => h('span', { class: 'd-note-where' }, icon('noteText'), whereOf(n))
 
 const firstLine = (text: string) => text.split('\n', 1)[0]
+/** The worker's answer to a request for a HEAD or view the review no longer has. */
+const stale = (error: unknown) => errorMessage(error) === t('reviewRangeChanged')
 const lineSpan = (n: ReviewNote) => (n.start.line === n.end.line ? `${n.start.line}` : `${n.start.line}-${n.end.line}`)
 /** A cell's text without the placeholder of an empty line. */
 const cellText = (text: string) => text.replaceAll('\u200b', '')
@@ -396,12 +398,14 @@ export function mountNotes(options: {
     let list: Awaited<ReturnType<typeof api.reviewNotes>> | undefined
     let said = ''
     try {
-      await updateDraftPlaces().catch(error => { said = errorMessage(error) })
+      // A whole-branch tab on a HEAD the branch has grown past is refused: the worker builds the tab anew on the new HEAD, so
+      // the cards it has stay, with no error, until then (as the panel reads the same answer, app.ts loadReviewNotes).
+      await updateDraftPlaces().catch(error => { if (!stale(error)) said = errorMessage(error) })
       if (mine !== loads) return
       list = await api.reviewNotes(root, options.branch, options.head, view)
       said = [said, list.warning].filter(Boolean).join(' ')
     } catch (caught) {
-      said = t('notesLoadFailed', { error: errorMessage(caught) })
+      if (!stale(caught)) said = t('notesLoadFailed', { error: errorMessage(caught) })
     }
     // Only the latest answer is shown, and none after dispose.
     if (mine !== loads) return

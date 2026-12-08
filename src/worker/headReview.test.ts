@@ -230,6 +230,28 @@ function feature(root: string) {
   return git(root, 'rev-parse', 'HEAD')
 }
 
+test('the snapshot lists HEAD\'s first parents in the branch', async () => {
+  const root = fixture()
+  const worker = await mountWorker(main, { host: host(root) })
+  try {
+    feature(root)
+    await worker.request('review.mode', { root, active: true })
+    const A = write(root, 'a.txt', 'a\n', 'A')
+    git(root, 'switch', '-qc', 'side')
+    const B = write(root, 'b.txt', 'b\n', 'B')
+    git(root, 'switch', '-q', 'feature')
+    const C = write(root, 'c.txt', 'c\n', 'C')
+    git(root, 'merge', '-q', '--no-ff', '-m', 'M', 'side')
+    const M = git(root, 'rev-parse', 'HEAD')
+    const snapshot = await worker.request('review.snapshot', { root })
+    assert.deepEqual(snapshot.chain, [M, C, A])
+    assert.ok(snapshot.hashes.includes(B) && !snapshot.chain.includes(B))
+  } finally {
+    await worker.deactivate()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('a view snapshot lists the files of one commit and of a run', async () => {
   const root = fixture()
   const worker = await mountWorker(main, { host: host(root) })

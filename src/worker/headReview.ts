@@ -1,4 +1,5 @@
 import { t } from '../shared/i18n.ts'
+import { REVIEW_CHAIN } from '../shared/notes.ts'
 import type { HeadReview, ReviewCursor, ReviewPage, ReviewView } from '../shared/protocol.ts'
 import { buildFileTree, orderedFiles } from '../shared/filetree.ts'
 import type { Git } from './git.ts'
@@ -45,11 +46,13 @@ export async function readHeadReview(git: Git): Promise<HeadReview> {
   const snapshot = (async () => {
     const from = await ref(git, ['merge-base', tip, head])
     if (!from) throw new Error(t('reviewNoAncestor', { base }))
-    const [log, files] = await Promise.all([
+    const [log, chain, files] = await Promise.all([
       git.out(['rev-list', head, '^' + tip, '--']),
+      // shortcut: the first-parent chain stops at REVIEW_CHAIN commits, more than a review holds; past it the panel falls back to its log rows.
+      git.out(['rev-list', '--first-parent', `--max-count=${REVIEW_CHAIN}`, head, '^' + tip, '--']),
       reviewFilesBetween(git, from, head)
     ])
-    return { branch, base, head, from, hashes: log.trim().split('\n').filter(Boolean), files }
+    return { branch, base, head, from, hashes: log.trim().split('\n').filter(Boolean), chain: chain.trim().split('\n').filter(Boolean), files }
   })()
   cache.set(git, { key, snapshot })
   try { return await snapshot } catch (error) {
@@ -101,9 +104,10 @@ export function reviewPage(review: HeadReview, id: string, cursor?: ReviewCursor
   const hashes = review.hashes.slice(h, h + 8000)
   h += hashes.length
   const files = []
-  // The view goes with the first page only.
+  // The view and the first-parent chain go with the first page only.
   const view = cursor ? undefined : review.view
-  let size = Buffer.byteLength(JSON.stringify([hashes, view ?? null]))
+  const chain = cursor ? undefined : review.chain
+  let size = Buffer.byteLength(JSON.stringify([hashes, view ?? null, chain ?? null]))
   while (f < review.files.length) {
     size += Buffer.byteLength(JSON.stringify(review.files[f])) + 1
     if (size > 900_000) break
@@ -111,5 +115,5 @@ export function reviewPage(review: HeadReview, id: string, cursor?: ReviewCursor
   }
   if (!hashes.length && !files.length && f < review.files.length) throw new Error(t('reviewPathTooLarge'))
   const next = h < review.hashes.length || f < review.files.length ? { id, hashes: h, files: f } : undefined
-  return { branch: review.branch, base: review.base, head: review.head, from: review.from, hashes, files, ...(view ? { view } : {}), ...(next ? { next } : {}) }
+  return { branch: review.branch, base: review.base, head: review.head, from: review.from, hashes, files, ...(view ? { view } : {}), ...(chain ? { chain } : {}), ...(next ? { next } : {}) }
 }

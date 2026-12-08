@@ -7,15 +7,19 @@ const commit = (n, parents, subject = 'commit ' + n) => ({ hash: hash(n), parent
 // Newest first. 6 is a branch commit without parents; 10 and 11 are the base below the branch.
 const log = [commit(1, [2]), commit(2, [3]), commit(3, [4]), commit(4, [5]), commit(5, [6]), commit(6, []), commit(10, [11]), commit(11, [])]
 const branch = log.slice(0, 6).map((c) => c.hash)
+// Commits in the graph a log filter keeps out of the rows, and HEAD's first parents as the worker lists them (null: not sent).
+const hidden = []
+let chain = null
 const reviewing = new Set([root])
 const calls = []
-let reveal = null, holdView = null, refuse = false, panel, listeners
+let reveal = null, holdView = null, holdWhole = null, refuse = false, panel, listeners
 const repo = () => ({ root, workspaceId: root, name: 'project', head: { hash: branch[0], branch: 'feature' }, operation: null, todoOnly: false, autostashOnly: false })
-const wholeBranch = () => ({ branch: 'feature', base: 'origin/main', from: hash(10), head: branch[0], hashes: [...branch], files: [{ path: 'src/all.ts', status: 'M', from: hash(10), to: branch[0] }] })
+const wholeBranch = () => ({ branch: 'feature', base: 'origin/main', from: hash(10), head: branch[0], hashes: [...branch], ...(chain ? { chain: [...chain] } : {}), files: [{ path: 'src/all.ts', status: 'M', from: hash(10), to: branch[0] }] })
 /** rev-list to ^from over first parents; null when `from` is not an ancestor of `to`, which the worker refuses. */
 function between({ from, to }) {
   const hashes = []
-  for (let c = log.find((r) => r.hash === to); c; c = log.find((r) => r.hash === c.parents[0])) {
+  const graph = [...log, ...hidden]
+  for (let c = graph.find((r) => r.hash === to); c; c = graph.find((r) => r.hash === c.parents[0])) {
     if (c.hash === from) return hashes
     hashes.push(c.hash)
   }
@@ -42,11 +46,12 @@ window.bridge = () => {
           return { active: reviewing.has(arg.root) }
         }
         if (name === 'review.snapshot') {
+          if (!arg.view && holdWhole) { const wait = holdWhole; holdWhole = null; await wait }
           if (!arg.view) return wholeBranch()
           if (holdView) { const wait = holdView; holdView = null; await wait }
           const hashes = between(arg.view)
           if (!branch.includes(arg.view.to) || !hashes) return { ...wholeBranch(), gone: true }
-          const subject = hashes.length === 1 ? { subject: log.find((c) => c.hash === arg.view.to).subject } : {}
+          const subject = hashes.length === 1 ? { subject: [...log, ...hidden].find((c) => c.hash === arg.view.to).subject } : {}
           return { ...wholeBranch(), files: [{ path: 'src/view-' + short(arg.view.to) + '.ts', status: 'M', from: arg.view.from, to: arg.view.to }], view: { from: arg.view.from, to: arg.view.to, hashes, ...subject } }
         }
         // The worker refuses a refresh named for a HEAD the branch has left.
@@ -266,5 +271,70 @@ async function run() {
   mount()
   await until(() => toggle()?.getAttribute('aria-pressed') === 'false' && row(hash(10))?.classList.contains('selected') && file('a.ts'), 'a commit outside the branch opens in the journal')
   expect(!reviewing.has(root), 'review is off for a commit outside the branch')
+
+  // 12. Show with the agent's commits hidden from the log, and a base moved back.
+  reviewing.add(root)
+  mount()
+  await until(() => toggle()?.getAttribute('aria-pressed') === 'true' && $('.col-section[data-section="files"] .file'), 'review again in a fresh frame')
+  if ($('.col-section[data-section="commits"]').classList.contains('collapsed')) $('.col-section[data-section="commits"] .sec-head').click()
+  await until(() => row(hash(3))?.textContent.includes('commit 3'), 'the log rows')
+  // A log filter hides the agent's amend: the worker's first-parent chain still says where the new commits start.
+  mouse(hash(3))
+  await until(() => viewFile(hash(3)), 'a view before the hidden amend')
+  hidden.push(commit(25, [22, 23], 'Merge side again'))
+  branch[0] = hash(25)
+  chain = [hash(25), hash(22), hash(20), hash(1), hash(2), hash(3), hash(4), hash(5), hash(6)]
+  listeners['repo.changed']({ root })
+  await until(() => newCommits()?.classList.contains('show'), 'a hidden amend shows the banner')
+  ;[...newCommits().querySelectorAll('button')].find((b) => b.textContent === 'Show').click()
+  await until(() => viewFile(hash(25)), 'Show opens the hidden commit')
+  expect(isView(views().at(-1), 22, 25) && !$('.banner.show')?.textContent.includes('no longer in the branch'), 'Show starts on the chain, not at the old HEAD: ' + JSON.stringify(views().at(-1)))
+  // The base moved back: old commits join the branch below it, HEAD is not new, and nothing is offered.
+  mouse(hash(3))
+  await until(() => viewFile(hash(3)), 'a view before the base moved')
+  branch.push(hash(10))
+  count = calls.length
+  listeners['repo.changed']({ root })
+  await until(() => calls.slice(count).some(([name]) => name === 'review.snapshot'), 'the moved base is read')
+  await pause(100)
+  expect(!newCommits().classList.contains('show'), 'commits below the branch are not new commits')
+  branch.pop()
+  chain = null
+  // Back to the merge as HEAD for the steps below.
+  hidden.pop()
+  branch[0] = hash(24)
+  listeners['repo.changed']({ root })
+  await pause(150)
+
+  // 13. A focus overtakes a reveal.
+  // A focus while the reveal waits for the branch starts the panel again: that start shows the commit the first one took.
+  reveal = { repo: repo(), hash: hash(4), parent: hash(5) }
+  let releaseWhole
+  holdWhole = new Promise((done) => { releaseWhole = done })
+  mount()
+  await until(() => !holdWhole, 'the reveal waits for the branch')
+  panel.contentWindow.dispatchEvent(new Event('focus'))
+  await until(() => viewFile(hash(4)), 'a start the focus made shows the revealed commit')
+  releaseWhole()
+  await pause(100)
+  expect(isView(views().at(-1), 5, 4) && toggle().getAttribute('aria-pressed') === 'true', 'the overtaken reveal is not lost')
+
+  // 14. A pick back to the shown view before the other one answered settles the tab at once; a later HEAD leaves it alone.
+  await until(() => refreshes().some((input) => isView(input.view, 5, 4)) && row(hash(5))?.textContent.includes('commit 5'), 'the tab has the revealed view')
+  let releasePick
+  holdView = new Promise((done) => { releasePick = done })
+  mouse(hash(5))
+  await until(() => !holdView, 'the other pick waits')
+  count = refreshes().length
+  mouse(hash(4))
+  await until(() => refreshes().slice(count).some((input) => isView(input.view, 5, 4)), 'a pick back to the shown view is sent to the tab')
+  releasePick()
+  await pause(100)
+  count = refreshes().length
+  log.unshift(commit(26, [24], 'Late'))
+  branch.unshift(hash(26))
+  listeners['repo.changed']({ root })
+  await until(() => newCommits()?.classList.contains('show'), 'a later HEAD shows the banner')
+  expect(refreshes().length === count, 'a settled tab must not be refreshed by a later HEAD')
 }
 run().then(() => 'ok', (error) => String(error.stack)).then((body) => fetch('/result', { method: 'POST', body }))

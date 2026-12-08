@@ -1,8 +1,9 @@
-import type { ActionRequest, ActionResult, BackupDelete, BackupRequest, BranchAction, BranchActionResult, BranchRef, CommitDetails, CommitRow, LogFilter, HeadReview, PushPlan, PushRequest, RefsResult, RepoInfo, RepoResult, ResetCheck, ReviewNote, ReviewView, RewriteKind, SelectionFile, ViewRange, WorkspaceChoice } from '../shared/protocol.ts'
+import type { ActionRequest, ActionResult, BackupDelete, BackupRequest, BranchAction, BranchActionResult, BranchRef, CommitDetails, CommitRow, LogFilter, HeadReview, PushPlan, PushRequest, RefsResult, RepoInfo, RepoResult, ResetCheck, RevealResult, ReviewNote, ReviewView, RewriteKind, SelectionFile, ViewRange, WorkspaceChoice } from '../shared/protocol.ts'
 import { api, copyText, errorMessage, orca, timedOut } from './api.ts'
 import { backupBlock, suggestBackupName, type BackupBlock } from './backup.ts'
 import { lateResults } from './late.ts'
 import { buildFileTree, orderedFiles, type FileNode } from '../shared/filetree.ts'
+import { REVIEW_CHAIN } from '../shared/notes.ts'
 import { dirPaths, renderFileTree } from './filetree.ts'
 import { renderBranches } from './branches.ts'
 import { renderCommitList, renderPlaceholder } from './details.ts'
@@ -834,11 +835,14 @@ function setRepo(next: RepoInfo, reset = false, requestedCommit = false): void {
 
 /** Counts start() calls: a quick second switch can be answered before the first. */
 let startGen = 0
+/** A commit taken from the worker and not shown yet: a start() that overtakes the one that took it (a focus) shows it. */
+let takenReveal: RevealResult | null = null
 async function start(): Promise<void> {
   const mine = ++startGen
   try {
     // A commit another program asked to show (the Workflow plugin): its repository, with the commit selected.
-    const reveal = await api.revealTake().catch(() => null)
+    const reveal = takenReveal ?? await api.revealTake().catch(() => null)
+    takenReveal = reveal
     if (mine !== startGen) return
     if (reveal) {
       choices = []
@@ -854,6 +858,7 @@ async function start(): Promise<void> {
         if (mine !== startGen) return
       }
       if (inReview && reveal.parent) {
+        takenReveal = null
         const reset = !reviewing || repo?.root !== root || reviewBranch !== (reveal.repo.head.branch ?? 'HEAD')
         if (reset) {
           rememberView()
@@ -866,6 +871,7 @@ async function start(): Promise<void> {
       }
       await api.reviewMode(root, false)
       if (mine !== startGen) return
+      takenReveal = null
       if (reviewing) rememberView()
       setModeLayout(false)
       setRepo(reveal.repo, true, true)
@@ -1342,15 +1348,22 @@ function renderViewBar(): void {
   wholeButton.hidden = !reviewing || !reviewView
   const base = reviewing && reviewView ? viewBase : null
   const head = snapshot?.head
-  const fresh = base && snapshot ? snapshot.hashes.filter((hash) => !base.hashes.has(hash)) : []
+  // Only a HEAD the branch did not have is new: a base moved back adds old commits below it, not new ones.
+  const fresh = base && head && !base.hashes.has(head) && snapshot ? snapshot.hashes.filter((hash) => !base.hashes.has(hash)) : []
   newCommits.classList.toggle('show', fresh.length > 0)
   if (!base || !head || !fresh.length) return
   const subject = rows[indexByHash.get(fresh[0]) ?? -1]?.subject
-  // Down the first parents of HEAD to the first commit the view was picked with: an amend or rebase leaves the old HEAD
-  // outside the branch, and a merged side branch brings commits rev-list may date below it.
-  const isFresh = new Set(fresh)
-  let from: string | undefined = head
-  while (from && isFresh.has(from)) from = rows[indexByHash.get(from) ?? -1]?.parents[0]
+  // Down the first parents of HEAD to the first commit the branch had when the view was picked: an amend or rebase leaves
+  // the old HEAD outside the branch, and a merged side branch brings commits rev-list may date below it. The worker's chain
+  // holds when a log filter hides the agent's commits; the log rows stand in for a chain cut short.
+  const chain = snapshot?.chain
+  let from: string | undefined = chain?.find((hash) => base.hashes.has(hash))
+  if (!from && chain && chain.length < REVIEW_CHAIN) from = snapshot!.from
+  if (!from) {
+    const isFresh = new Set(fresh)
+    from = head
+    while (from && isFresh.has(from)) from = rows[indexByHash.get(from) ?? -1]?.parents[0]
+  }
   from ??= base.head
   newCommits.replaceChildren(
     h('div', { class: 'text' }, fresh.length === 1 && subject ? t('reviewNewCommit', { hash: shortHash(fresh[0]), subject }) : t('reviewNewCommits', { count: fresh.length })),
@@ -1466,6 +1479,18 @@ filesPane.addEventListener('scroll', (event) => {
 }, true)
 
 /** `refreshTab`: false when the Diff tab already shows what the panel is about to (the worker opened it). */
+/** Shows `next` in the Diff tab: its view, or the whole branch. A view the tab refused goes again with the next HEAD. */
+function sendTab(root: string, next: HeadReview, token: number): void {
+  const shown = viewOf(next)
+  tabView = undefined
+  tabBehind = false
+  void api.refreshReviewDiff(root, next, shown ?? null).then((result) => {
+    if (result.ok) tabView = shown
+  }, (error) => {
+    if (token === filesToken) showBanner(errorMessage(error), 'error')
+  })
+}
+
 async function loadReviewFiles(restore?: PanelView, refreshTab = true): Promise<void> {
   if (!repo || !reviewing) return
   const root = repo.root
@@ -1483,7 +1508,11 @@ async function loadReviewFiles(restore?: PanelView, refreshTab = true): Promise<
     // A view restored or revealed before any snapshot: new commits are new to the branch it first loads on.
     if (reviewView && !viewBase) viewBase = { head: next.head, hashes: new Set(next.hashes) }
     if (snapshot?.head === next.head && snapshot.from === next.from && snapshot.branch === next.branch && snapshot.base === next.base &&
-        snapshot.hashes.length === next.hashes.length && next.hashes.every((hash) => reviewHashes.has(hash)) && sameView(snapshot.view, next.view)) return renderViewBar()
+        snapshot.hashes.length === next.hashes.length && next.hashes.every((hash) => reviewHashes.has(hash)) && sameView(snapshot.view, next.view)) {
+      // The same snapshot, but a pick back to it (B, then A before B came) still owes the tab its view.
+      if (tabBehind && refreshTab) sendTab(root, snapshot, token)
+      return renderViewBar()
+    }
     const previous = snapshot
     const closed = restore?.closedFolders ?? dirPaths(fileTree).filter((path) => !openFolders.has(path))
     const oldPath = currentFile
@@ -1508,16 +1537,7 @@ async function loadReviewFiles(restore?: PanelView, refreshTab = true): Promise<
     void loadReviewNotes(root, next)
     // A view has the same files at any HEAD: a new commit leaves it, and its tab, as they are.
     const pinned = next.view && sameView(previous?.view, next.view) && sameView(tabView, next.view)
-    if (((previous && !pinned) || tabBehind) && refreshTab) {
-      const shown = viewOf(next)
-      tabView = undefined
-      tabBehind = false
-      void api.refreshReviewDiff(root, next, shown ?? null).then((result) => {
-        if (result.ok) tabView = shown
-      }, (error) => {
-        if (token === filesToken) showBanner(errorMessage(error), 'error')
-      })
-    }
+    if (((previous && !pinned) || tabBehind) && refreshTab) sendTab(root, next, token)
   } catch (error) {
     if (token !== filesToken) return
     snapshot = null

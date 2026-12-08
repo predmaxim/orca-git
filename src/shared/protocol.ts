@@ -100,6 +100,8 @@ export interface HeadReview {
   head: string
   from: string
   hashes: string[]
+  /** HEAD's first parents in the branch, newest first, at most 8000: where commits new to a view start. */
+  chain?: string[]
   files: SelectionFile[]
   /** Present when the request named a valid view; `files` are then the view's files. */
   view?: ViewRange
