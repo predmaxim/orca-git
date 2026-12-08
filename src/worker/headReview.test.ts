@@ -363,6 +363,30 @@ test('notes.review in a view hides newer notes and names the commit that outdate
   }
 })
 
+test('notes.review in a view names the commit that outdated a note on its stored lines, not the view\'s', async () => {
+  const root = fixture()
+  const worker = await mountWorker(main, { host: host(root) })
+  try {
+    feature(root)
+    await worker.request('review.mode', { root, active: true })
+    const TEN = Array.from({ length: 10 }, (_, i) => `l${i + 1}\n`).join('')
+    const C = write(root, 'a.txt', TEN, 'add a')
+    const added = await worker.request('notes.add', { root, branch: 'feature', head: C, draft: noteOn(root, C, 'a.txt', 5) })
+    assert.ok(added.ok && added.note)
+    const D = write(root, 'a.txt', 'x1\nx2\n' + TEN, 'two lines on top')
+    const E = write(root, 'a.txt', 'x1\nx2\n' + TEN.replace('l5', 'L5'), 'rewrite l5')
+    // Rewrites the line the view shows the note on (7 in D), not the noted one.
+    const F = write(root, 'a.txt', 'x1\nx2\n' + TEN.replace('l5', 'L5').replace('l7', 'L7'), 'rewrite l7')
+    const find = (list: { notes: { id: string }[] }, id: string) => list.notes.find(n => n.id === id) as any
+    const inD = find(await worker.request('notes.review', { root, branch: 'feature', head: F, view: { from: C, to: D } }), added.note.id)
+    assert.deepEqual([inD.reviewPath, inD.start.line, inD.outdated, inD.changedBy], ['a.txt', 7, true, E])
+    assert.equal(find(await worker.request('notes.review', { root, branch: 'feature', head: F }), added.note.id).changedBy, E)
+  } finally {
+    await worker.deactivate()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('view of a merge commit uses its first parent', async () => {
   const root = fixture()
   const worker = await mountWorker(main, { host: host(root) })

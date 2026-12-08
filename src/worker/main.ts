@@ -738,9 +738,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     const review = await checkedReview(git, branch, head)
     const shown = await viewOf(git, review, view)
     let warning = await ingestWarning(git.root)
-    const { notes: placed, legacy } = await reviewThreads(git, await listNotes(orca.storage, git.root), review, blobPairs, shown.view && { to: shown.view.to, files: shown.files })
-    // In the whole branch too: its Outdated group names the commit.
-    const changed = await changedBy(git, placed, review.head, blobPairs)
+    const stored = await listNotes(orca.storage, git.root)
+    const { notes: placed, legacy } = await reviewThreads(git, stored, review, blobPairs, shown.view && { to: shown.view.to, files: shown.files })
+    // In the whole branch too: its Outdated group names the commit. On the stored lines: a view put its own in `placed`.
+    const byId = new Map(stored.map(n => [n.id, n]))
+    const changed = await changedBy(git, placed.filter(n => n.outdated).map(n => ({ ...byId.get(n.id)!, outdated: true as const })), review.head, blobPairs)
     const notes = placed.map(n => changed.has(n.id) ? { ...n, changedBy: changed.get(n.id) } : n)
     const kept = fitList([...notes, ...legacy])
     if (kept.cut) warning = [warning, t('notesCut', { count: kept.cut })].filter(Boolean).join(' ')
