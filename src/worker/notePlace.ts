@@ -1,6 +1,7 @@
 import { noteBlob, placeTarget } from '../shared/notes.ts'
 import type { NoteAnchor, NotePlace, ReviewNote, SelectionFile } from '../shared/protocol.ts'
 import { lastLines, type Git } from './git.ts'
+import { parseRaw, RAW_ENTRY } from './log.ts'
 
 const HASH = /^[0-9a-f]{40}$/
 const hex = (value: unknown): value is string => typeof value === 'string' && HASH.test(value)
@@ -104,46 +105,53 @@ export async function placeNotes(git: Git, notes: ReviewNote[], files: Selection
 }
 
 /**
+ * Whether one commit is in the history of another, by `<a> <b>`, for every repository and call: without a commit-graph git
+ * walks the history for each, a second or more in a large repository, and every list of the notes asks again.
+ */
+const ancestry = new Map<string, boolean>()
+
+/**
+ * Whether commit `a` is in the history of `b` (`merge-base --is-ancestor`, remembered in `ancestry`). Null when either is not
+ * 40 hex (git does not run) and for any other answer of git: 128, a commit it does not know (rewritten and collected, or not
+ * fetched); anything else (git stopped), logged.
+ */
+export async function isAncestor(git: Git, a: string, b: string): Promise<boolean | null> {
+  if (!hex(a) || !hex(b)) return null
+  const pair = `${a} ${b}`
+  const known = ancestry.get(pair)
+  if (known !== undefined) return known
+  const result = await git.run(['merge-base', '--is-ancestor', a, b])
+  if (result.code !== 0 && result.code !== 1) {
+    if (result.code !== 128) log(`${a} not checked against ${b}: ${lastLines(result.stderr)}`)
+    return null
+  }
+  // Whether one commit is in the history of another never changes, except "not" in a shallow clone, which a fetch can deepen;
+  // a commit git does not know (128) may come with a fetch too.
+  if (result.code === 0 || (await git.run(['rev-parse', '--is-shallow-repository'])).stdout.trim() === 'false') {
+    // shortcut: forgotten all at once past 10 000 pairs (a long-lived worker over many HEADs); keep the newest if that is ever slow.
+    if (ancestry.size >= 10_000) ancestry.clear()
+    ancestry.set(pair, result.code === 0)
+  }
+  return result.code === 0
+}
+
+/**
  * The ids of the new-side notes of `notes` whose lines changed between their version of the file and HEAD's, or whose file HEAD
  * no longer has (removed or renamed): for the Notes list and the agent. Only notes whose commit is in HEAD's history: for one of
  * another branch or of a rewritten commit, HEAD's file is no later version of its lines. None for a HEAD without commits, and
  * none of a pair of blobs git does not compare (`blobHunks`).
  */
-/**
- * Whether a note's commit is in the history of a HEAD, by `<rev> <head>`, for every repository and call: without a commit-graph
- * git walks the history for each, a second or more in a large repository, and every list of the notes asks again.
- */
-const ancestry = new Map<string, boolean>()
-
 export async function outdatedAtHead(git: Git, notes: ReviewNote[], cache: Map<string, Hunk[] | null>): Promise<Set<string>> {
   const outdated = new Set<string>()
   // One commit for every check of the call, though HEAD may move meanwhile.
   const head = (await git.run(['rev-parse', '-q', '--verify', 'HEAD'])).stdout.trim()
   if (!hex(head)) return outdated
   const ancestors = new Map<string, boolean>()
-  let shallow: boolean | undefined
   const checked: ReviewNote[] = []
   for (const note of notes) {
     // A path is a line of cat-file's input.
     if (note.side !== 'new' || !hex(note.blob) || !hex(note.rev) || /[\r\n]/.test(note.path)) continue
-    if (!ancestors.has(note.rev)) {
-      const pair = `${note.rev} ${head}`
-      let answer = ancestry.get(pair)
-      if (answer === undefined) {
-        const result = await git.run(['merge-base', '--is-ancestor', note.rev, head])
-        if (result.code !== 0 && result.code !== 1 && result.code !== 128) log(`notes of ${note.rev} not checked against HEAD: ${lastLines(result.stderr)}`)
-        answer = result.code === 0
-        // Whether one commit is in the history of another never changes, except "not" in a shallow clone, which a fetch can deepen;
-        // a commit git does not know (128) may come with a fetch too.
-        if (result.code === 1) shallow ??= (await git.run(['rev-parse', '--is-shallow-repository'])).stdout.trim() !== 'false'
-        if (result.code === 0 || (result.code === 1 && !shallow)) {
-          // shortcut: forgotten all at once past 10 000 pairs (a long-lived worker over many HEADs); keep the newest if that is ever slow.
-          if (ancestry.size >= 10_000) ancestry.clear()
-          ancestry.set(pair, answer)
-        }
-      }
-      ancestors.set(note.rev, answer)
-    }
+    if (!ancestors.has(note.rev)) ancestors.set(note.rev, (await isAncestor(git, note.rev, head)) === true)
     if (ancestors.get(note.rev)) checked.push(note)
   }
   if (!checked.length) return outdated
@@ -208,6 +216,14 @@ async function ambiguousCarry(git: Git, from: string, to: string, hunks: Hunk[],
   return false
 }
 
+/** Lines `start..end` of `blob` on `target`: null when a hunk touches them, git does not compare the two, or the carry is ambiguous. */
+export async function carryOnto(git: Git, blob: string, target: string, start: number, end: number, cache: Map<string, Hunk[] | null>): Promise<{ start: number; end: number } | null> {
+  const hunks = target === blob ? [] : await blobHunks(git, blob, target, cache)
+  if (!hunks) return null
+  const lines = carryLines(hunks, start, end)
+  return lines && !(await ambiguousCarry(git, blob, target, hunks, { start, end }, lines)) ? lines : null
+}
+
 /** Project an original anchor onto the same side of the reviewed diff. An old-side selection
  * on a removed line ceases to describe that deletion when the new side restores the line. */
 export async function reviewAnchor(git: Git, anchor: NoteAnchor, files: SelectionFile[], cache: Map<string, Hunk[] | null>) {
@@ -215,11 +231,8 @@ export async function reviewAnchor(git: Git, anchor: NoteAnchor, files: Selectio
   if (!file) return null
   const target = noteBlob(file, anchor.side)
   if (!target) return null
-  const hunks = target === anchor.blob ? [] : await blobHunks(git, anchor.blob, target, cache)
-  if (!hunks) return null
-  const originalLines = { start: anchor.start.line, end: anchor.end.line }
-  const lines = carryLines(hunks, originalLines.start, originalLines.end)
-  if (!lines || await ambiguousCarry(git, anchor.blob, target, hunks, originalLines, lines)) return null
+  const lines = await carryOnto(git, anchor.blob, target, anchor.start.line, anchor.end.line, cache)
+  if (!lines) return null
   if (anchor.side === 'old' && (anchor.blob !== target || anchor.oldTarget !== (file.newBlob ?? null))) {
     // Equal relative spans preserve both the deleted lines and any unchanged context in the selection.
     const removed = async (old: string, next: string | undefined | null, first: number, last: number) => {
@@ -243,6 +256,34 @@ export async function reviewAnchor(git: Git, anchor: NoteAnchor, files: Selectio
   return { reviewPath: file.path, start: { ...anchor.start, line: lines.start }, end: { ...anchor.end, line: lines.end } }
 }
 
+/** A new-side anchor on the old side of the files of a view that rewrote its lines: where they were before it. No deletion rule. */
+export async function oldSideAnchor(git: Git, anchor: NoteAnchor, files: SelectionFile[], cache: Map<string, Hunk[] | null>) {
+  const file = files.find((f) => (f.oldPath ?? f.path) === anchor.path)
+  const target = file && noteBlob(file, 'old')
+  if (!file || !target) return null
+  const lines = await carryOnto(git, anchor.blob, target, anchor.start.line, anchor.end.line, cache)
+  return lines && { reviewPath: file.path, start: { ...anchor.start, line: lines.start }, end: { ...anchor.end, line: lines.end } }
+}
+
+/** The version a note was written on: its range's `to`, or `rev` for a note stored without a valid range (before 027665c). */
+export function noteVersion(note: ReviewNote): string | undefined {
+  const to = note.range?.to
+  return hex(to) ? to : hex(note.rev) ? note.rev : undefined
+}
+
+/**
+ * Where a note stands in a view of a commit or a run: nowhere on a view older than its version (any other answer of git shows
+ * it) or without its lines; a new-side note the view rewrote, on the view's old side.
+ */
+async function viewAnchor(git: Git, note: ReviewNote, view: { to: string; files: SelectionFile[] }, cache: Map<string, Hunk[] | null>) {
+  const version = noteVersion(note)
+  if (version && version !== view.to && (await isAncestor(git, view.to, version)) === true) return null
+  const at = await reviewAnchor(git, note, view.files, cache)
+  if (at || note.side !== 'new') return at
+  const old = await oldSideAnchor(git, note, view.files, cache)
+  return old && { ...old, changedHere: true as const }
+}
+
 /** A historical revision alone cannot identify a review if several local branches contain it. */
 export async function legacyOwner(git: Git, rev: string): Promise<string | undefined> {
   if (!hex(rev)) return undefined
@@ -251,7 +292,11 @@ export async function legacyOwner(git: Git, rev: string): Promise<string | undef
   return refs.ok && names.length === 1 && names[0].startsWith('refs/heads/') ? names[0].slice('refs/heads/'.length) : undefined
 }
 
-export async function reviewThreads(git: Git, all: ReviewNote[], review: { branch: string; files: SelectionFile[]; hashes: string[] }, cache: Map<string, Hunk[] | null>) {
+/**
+ * The notes of the review's branch, placed on its files or outdated, and the legacy ones (no branch) it cannot claim. With `view`
+ * a note is still outdated by the branch's files, and placed by the view's (`viewAnchor`), never outdated by them.
+ */
+export async function reviewThreads(git: Git, all: ReviewNote[], review: { branch: string; files: SelectionFile[]; hashes: string[] }, cache: Map<string, Hunk[] | null>, view?: { to: string; files: SelectionFile[] }) {
   const notes: ReviewNote[] = []
   const legacy: ReviewNote[] = []
   const owners = new Map<string, string | undefined>()
@@ -264,7 +309,37 @@ export async function reviewThreads(git: Git, all: ReviewNote[], review: { branc
       if (!owner || !commits.has(note.rev)) { legacy.push(note); continue }
     } else if (note.branch !== review.branch) continue
     const at = await reviewAnchor(git, note, review.files, cache)
-    notes.push(at ? { ...note, ...at } : { ...note, outdated: true })
+    const placed = view ? await viewAnchor(git, note, view, cache) : at
+    notes.push({ ...note, ...(at ? {} : { outdated: true as const }), ...placed })
   }
   return { notes, legacy }
+}
+
+/**
+ * Per outdated new-side note with a version: the newest commit from it to `head` changing its path so that its lines carry onto
+ * the commit's old side and not onto its new one, for "Outdated · changed in Y" and the agent. None when git refuses (a version
+ * it does not know) or no commit does. One `git log` per note.
+ */
+export async function changedBy(git: Git, notes: ReviewNote[], head: string, cache: Map<string, Hunk[] | null>): Promise<Map<string, string>> {
+  const found = new Map<string, string>()
+  if (!hex(head)) return found
+  for (const note of notes) {
+    const version = noteVersion(note)
+    // shortcut: an old-side note gets "Outdated" without a commit; look for one when that is asked for.
+    if (!note.outdated || note.side !== 'new' || !version || !hex(note.blob)) continue
+    // --ancestry-path: only descendants of the version, not a branch merged in that forked before it. --encoding as in findNoteCommit.
+    const history = await git.run(['log', '--encoding=UTF-8', '--format=%H', '--raw', '--no-abbrev', '-z', '-M', '--diff-merges=first-parent', '--ancestry-path', head, `^${version}`, '--', `:(literal)${note.path}`])
+    if (!history.ok) continue
+    const carry = (blob?: string) => blob ? carryOnto(git, note.blob, blob, note.start.line, note.end.line, cache) : null
+    // Newest first, per commit: `<hash>\0`, then its `--raw` records, as findNoteCommit reads them.
+    const fields = history.stdout.split('\0')
+    for (let i = 0; HASH.test(fields[i] ?? ''); ) {
+      const hash = fields[i++]
+      const start = i
+      while (RAW_ENTRY.test(fields[i] ?? '')) i += / [RC]\d*$/.test(fields[i]) ? 3 : 2
+      const file = parseRaw(fields.slice(start, i).join('\0')).find((f) => (f.oldPath ?? f.path) === note.path)
+      if (file && await carry(file.oldBlob) && !(await carry(file.newBlob))) { found.set(note.id, hash); break }
+    }
+  }
+  return found
 }

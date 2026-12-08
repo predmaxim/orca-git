@@ -110,6 +110,9 @@ export interface ReviewCursor {
 
 export type ReviewPage = HeadReview & { next?: ReviewCursor }
 
+/** A review view: the diff from..to inside the branch. Absent means the whole branch. */
+export interface ReviewView { from: string; to: string }
+
 export interface CommitDetails {
   hash: string
   parents: string[]
@@ -192,6 +195,10 @@ export interface ReviewNote extends NoteAnchor {
   resolvedAt?: number
   /** Its lines changed since its commit, as of HEAD: computed by notes.list and a send, never stored. */
   outdated?: true
+  /** A new-side note shown on the old side of the review view, which rewrote its lines. Computed, never stored. */
+  changedHere?: true
+  /** An outdated new-side note: the last commit that stopped its lines from carrying. Computed, never stored. */
+  changedBy?: string
 }
 /** Where a note written on another version of a file stands on this one: its lines there, or `outdated` when they changed. */
 export type NotePlace = { id: string; start: NotePoint; end: NotePoint } | { id: string; outdated: true }

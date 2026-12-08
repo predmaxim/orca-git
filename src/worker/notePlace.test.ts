@@ -284,3 +284,75 @@ test('inserting or removing an indistinguishable copy next to the selected line 
   const c = commit('C',{'a.txt':text('before','X','after')})
   assert.equal(await reviewAnchor(git,note('n','new',blob(b),b,2,2),await files([a,b,c]),new Map()),null)
 })
+
+/** Past a base on main: A adds a.txt, B rewrites its line 3, C changes only b.txt. n1 is written on line 3 in the view of A, n2 on the
+ * same line in the whole branch at C (as B left it). */
+async function commitViews() {
+  const r = repo()
+  const base = r.commit('base', { 'b.txt': text('o') })
+  const a = r.commit('A', { 'a.txt': text(...SIX) })
+  const b = r.commit('B', { 'a.txt': text('a', 'b', 'C', 'd', 'e', 'f') })
+  const c = r.commit('C', { 'b.txt': text('p') })
+  const { reviewFilesBetween } = await import('./headReview.ts')
+  const { reviewThreads } = await import('./notePlace.ts')
+  const n1: ReviewNote = { ...note('n1', 'new', r.blob(a), a, 3, 3), branch: 'main', range: { from: base, to: a } }
+  const n2: ReviewNote = { ...note('n2', 'new', r.blob(c), c, 3, 3), branch: 'main', range: { from: base, to: c } }
+  const review = { branch: 'main', hashes: [c, b, a], files: await reviewFilesBetween(r.git, base, c) }
+  const view = async (from: string, to: string) => ({ to, files: await reviewFilesBetween(r.git, from, to) })
+  const threads = async (shown?: Awaited<ReturnType<typeof view>>, notes = [n1, n2]) =>
+    new Map((await reviewThreads(r.git, notes, review, new Map(), shown)).notes.map((n) => [n.id, n]))
+  return { ...r, base, a, b, c, n1, n2, view, threads }
+}
+
+test('a commit view shows a note on its own commit and hides it on an older one', async () => {
+  const { base, a, b, c, view, threads } = await commitViews()
+  const atA = await threads(await view(base, a))
+  // B rewrote n1's line, so it is outdated in the branch, and still at its line on the commit it was written on.
+  assert.deepEqual([atA.get('n1')?.reviewPath, atA.get('n1')?.start.line, atA.get('n1')?.outdated], ['a.txt', 3, true])
+  // A is older than C, where n2 was written.
+  assert.equal(atA.get('n2')?.reviewPath, undefined)
+  // C has no a.txt: neither note is placed there, and the view outdates neither.
+  const atC = await threads(await view(b, c))
+  assert.deepEqual([...atC.values()].map((n) => [n.id, n.reviewPath, n.outdated]), [['n1', undefined, true], ['n2', undefined, undefined]])
+})
+
+test('a commit that rewrote the noted lines shows the note on its old side', async () => {
+  const { a, b, view, threads } = await commitViews()
+  const atB = await threads(await view(a, b))
+  const n1 = atB.get('n1')
+  assert.deepEqual([n1?.reviewPath, n1?.start.line, n1?.changedHere, n1?.side], ['a.txt', 3, true, 'new'])
+  assert.equal(atB.get('n2')?.reviewPath, undefined)
+})
+
+test('the whole branch places notes as before', async () => {
+  const { n1, n2, threads } = await commitViews()
+  const whole = await threads()
+  assert.deepEqual(whole.get('n1'), { ...n1, outdated: true })
+  assert.deepEqual(whole.get('n2'), { ...n2, reviewPath: 'a.txt' })
+})
+
+test('changedBy names the last commit that stopped the lines from carrying', async () => {
+  const { git, commit, n1, b, c } = await commitViews()
+  const { changedBy } = await import('./notePlace.ts')
+  const outdated = { ...n1, outdated: true as const }
+  assert.deepEqual(await changedBy(git, [outdated], c, new Map()), new Map([['n1', b]]))
+  commit('D', { 'a.txt': text(...SIX) })
+  const e = commit('E', { 'a.txt': text('a', 'b', 'Z', 'd', 'e', 'f') })
+  assert.deepEqual(await changedBy(git, [outdated], e, new Map()), new Map([['n1', e]]))
+  // Only an outdated note of the new side gets one.
+  assert.deepEqual(await changedBy(git, [n1, { ...outdated, side: 'old' }], e, new Map()), new Map())
+})
+
+test('a note with a broken range falls back to rev', async () => {
+  const { a, n1, base, view, threads } = await commitViews()
+  const { noteVersion } = await import('./notePlace.ts')
+  const broken = { ...n1, id: 'broken', range: { from: 'x', to: 'not-hex' } }
+  assert.equal(noteVersion(broken), a)
+  assert.equal(noteVersion({ ...n1, range: undefined }), a)
+  assert.equal(noteVersion({ ...n1, range: null as any }), a)
+  assert.equal(noteVersion({ ...n1, range: undefined, rev: 'bad' }), undefined)
+  // A version git does not know shows the note, as one it does.
+  const unknown = { ...n1, id: 'unknown', range: { from: base, to: 'f'.repeat(40) } }
+  const atA = await threads(await view(base, a), [broken, unknown])
+  assert.deepEqual([...atA.values()].map((n) => [n.id, n.reviewPath, n.start.line]), [['broken', 'a.txt', 3], ['unknown', 'a.txt', 3]])
+})
