@@ -835,14 +835,17 @@ function setRepo(next: RepoInfo, reset = false, requestedCommit = false): void {
 
 /** Counts start() calls: a quick second switch can be answered before the first. */
 let startGen = 0
-/** A commit taken from the worker and not shown yet: a start() that overtakes the one that took it (a focus) shows it. */
-let takenReveal: RevealResult | null = null
+/**
+ * The worker's answer to taking the commit to reveal, shared by the start()s that run meanwhile: a start that overtakes the one
+ * that asked (a focus) shows its commit. The start still the latest when it ends lets it go, so a later start asks anew.
+ */
+let takingReveal: Promise<RevealResult | null> | null = null
 async function start(): Promise<void> {
   const mine = ++startGen
+  const taking = takingReveal ??= api.revealTake().catch(() => null)
   try {
     // A commit another program asked to show (the Workflow plugin): its repository, with the commit selected.
-    const reveal = takenReveal ?? await api.revealTake().catch(() => null)
-    takenReveal = reveal
+    const reveal = await taking
     if (mine !== startGen) return
     if (reveal) {
       choices = []
@@ -858,7 +861,6 @@ async function start(): Promise<void> {
         if (mine !== startGen) return
       }
       if (inReview && reveal.parent) {
-        takenReveal = null
         const reset = !reviewing || repo?.root !== root || reviewBranch !== (reveal.repo.head.branch ?? 'HEAD')
         if (reset) {
           rememberView()
@@ -871,7 +873,6 @@ async function start(): Promise<void> {
       }
       await api.reviewMode(root, false)
       if (mine !== startGen) return
-      takenReveal = null
       if (reviewing) rememberView()
       setModeLayout(false)
       setRepo(reveal.repo, true, true)
@@ -896,6 +897,8 @@ async function start(): Promise<void> {
     if (mine !== startGen) return
     choices = []
     leaveRepo(errorMessage(error))
+  } finally {
+    if (mine === startGen && takingReveal === taking) takingReveal = null
   }
 }
 
@@ -1478,7 +1481,6 @@ filesPane.addEventListener('scroll', (event) => {
   if (event.target === filesPane.firstElementChild && !pendingView) rememberView()
 }, true)
 
-/** `refreshTab`: false when the Diff tab already shows what the panel is about to (the worker opened it). */
 /** Shows `next` in the Diff tab: its view, or the whole branch. A view the tab refused goes again with the next HEAD. */
 function sendTab(root: string, next: HeadReview, token: number): void {
   const shown = viewOf(next)
@@ -1491,6 +1493,7 @@ function sendTab(root: string, next: HeadReview, token: number): void {
   })
 }
 
+/** `refreshTab`: false when the Diff tab already shows what the panel is about to (the worker opened it). */
 async function loadReviewFiles(restore?: PanelView, refreshTab = true): Promise<void> {
   if (!repo || !reviewing) return
   const root = repo.root

@@ -345,7 +345,8 @@ async function syncReviewTab(root: string, options: ReviewOpen = {}): Promise<{ 
   }
   const viewChanged = options.view !== undefined && (options.view?.from !== target.view?.from || options.view?.to !== target.view?.to)
   if (viewChanged) {
-    const { view: _, ...rest } = target
+    // A view the panel picked replaces the original context of a note notes.open showed, too.
+    const { view: _, historical: _h, historicalFrom: _f, ...rest } = target
     target = options.view ? { ...rest, view: options.view } : rest
   }
   if (!options.target && !viewChanged && previous && previous.target.branch === branch && previous.target.head === head &&

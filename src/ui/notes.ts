@@ -393,19 +393,22 @@ export function mountNotes(options: {
     refill?.()
   }
 
+  /** Asks the worker to show this tab at the current HEAD, with the view it has (none: the whole branch). */
+  const rebuild = () => void api.refreshReviewDiff(root, undefined, view ?? null).catch(() => undefined)
   async function load(): Promise<void> {
     const mine = ++loads
     let list: Awaited<ReturnType<typeof api.reviewNotes>> | undefined
     let said = ''
     try {
-      // A whole-branch tab on a HEAD the branch has grown past is refused: the worker builds the tab anew on the new HEAD, so
-      // the cards it has stay, with no error, until then (as the panel reads the same answer, app.ts loadReviewNotes).
-      await updateDraftPlaces().catch(error => { if (!stale(error)) said = errorMessage(error) })
+      // A whole-branch tab on a HEAD the branch has grown past is refused: its cards stay, with no error, and the tab asks to
+      // be built anew on the new HEAD, as the panel does on the same answer (app.ts loadReviewNotes).
+      await updateDraftPlaces().catch(error => { if (stale(error)) rebuild(); else said = errorMessage(error) })
       if (mine !== loads) return
       list = await api.reviewNotes(root, options.branch, options.head, view)
       said = [said, list.warning].filter(Boolean).join(' ')
     } catch (caught) {
-      if (!stale(caught)) said = t('notesLoadFailed', { error: errorMessage(caught) })
+      if (stale(caught)) rebuild()
+      else said = t('notesLoadFailed', { error: errorMessage(caught) })
     }
     // Only the latest answer is shown, and none after dispose.
     if (mine !== loads) return

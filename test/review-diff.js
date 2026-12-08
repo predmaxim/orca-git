@@ -24,6 +24,7 @@ async function run() {
     // A whole-branch tab on a HEAD the branch has grown past: the worker refuses it until it builds the tab anew.
     if ((name==='notes.review' || name==='drafts.place') && input.root==='/stale') throw Error('The review changed. Refresh it to see the current changes.')
     if (name==='notes.review' && input.root==='/broken') throw Error('disk full')
+    if (name==='review.diffRefresh') return {ok:true}
     if (name==='notes.review' && input.root==='/hist') return {notes:[{...note,id:'src',outdated:true,changedBy:'b'.repeat(40)}],legacy:[]}
     // The outdated thread went out once: Send all leaves it to its own button.
     if (name==='notes.review') return {notes:[{...note,id:'current',reviewPath:file.path},{...note,id:'old',outdated:true,messages:[{id:'s',author:'user',body:'first',at:0,sentAt:1},...note.messages]}],legacy:[{...note,id:'legacy'}]}
@@ -138,11 +139,15 @@ async function run() {
   const source = box.querySelector('.d-note[data-id="src"]')
   expect(source && !source.textContent.includes('changed in') && !source.textContent.includes('Outdated'), 'the original context of a note shows no labels of a view')
   hist.dispose()
+  localStorage.setItem('git-log.drafts./stale', JSON.stringify([{key:'s1', branch:'topic', version:file.to, anchor:{...note}, text:'kept', start:'', images:[]}]))
+  calls.length = 0
   const stale = mountDiff(box, {...options, root:'/stale', review:true, branch:'topic', head:file.to})
   await frame()
   await frame()
   const notesButton = () => box.querySelector('.review-btn:not(.primary)')
   expect(notesButton() && !notesButton().classList.contains('notes-warn') && !notesButton().title.includes('could not be loaded'), 'a tab on an older HEAD says nothing until it is built anew: ' + notesButton()?.title)
+  expect(calls.some(([name, i]) => name==='drafts.place' && i.root==='/stale'), 'the stale tab placed its draft')
+  expect(calls.some(([name, i]) => name==='review.diffRefresh' && i.root==='/stale' && i.view===null), 'a tab on an older HEAD asks to be built anew')
   stale.dispose()
   const broken = mountDiff(box, {...options, root:'/broken', review:true, branch:'topic', head:file.to})
   await frame()

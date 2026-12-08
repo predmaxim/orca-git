@@ -252,6 +252,42 @@ test('the snapshot lists HEAD\'s first parents in the branch', async () => {
   }
 })
 
+test('a first page with a long view and chain stays under the answer limit and loses no hash', async () => {
+  const { reviewPage } = await import('./headReview.ts')
+  const many = (n: number, seed: number) => Array.from({ length: n }, (_, i) => (seed * 100000 + i).toString(16).padStart(40, '0'))
+  const hashes = many(9000, 1)
+  const review = { branch: 'feature', base: 'origin/main', head: hashes[0], from: 'f'.repeat(40), hashes, files: [], chain: many(8000, 2), view: { from: 'e'.repeat(40), to: hashes[0], hashes: many(8000, 3) } }
+  const first = reviewPage(review, 'id')
+  assert.ok(Buffer.byteLength(JSON.stringify(first)) < 900_000, 'page 0 fits')
+  const rest = []
+  for (let cursor = first.next; cursor; ) { const page = reviewPage(review, 'id', cursor); rest.push(...page.hashes); cursor = page.next }
+  assert.deepEqual([...first.hashes, ...rest], hashes)
+})
+
+test('a view the panel picks takes the tab out of a note\'s original context', async () => {
+  const root = fixture()
+  const worker = await mountWorker(main, { host: host(root) })
+  try {
+    const from = feature(root)
+    await worker.request('review.mode', { root, active: true })
+    const A = write(root, 'a.txt', SIX, 'add a')
+    write(root, 'b.txt', 'b\n', 'add b')
+    const added = await worker.request('notes.add', { root, branch: 'feature', head: A, view: { from, to: A }, draft: noteOn(root, A, 'a.txt', 3) })
+    assert.ok(added.ok && added.note)
+    assert.equal((await worker.request('notes.open', { root, id: added.note.id })).ok, true)
+    assert.equal((await worker.request('diff.state', { root }))?.historical, true)
+    // The whole branch on the next HEAD keeps the context, as before.
+    await worker.request('review.diffRefresh', { root, branch: 'feature', view: null })
+    assert.equal((await worker.request('diff.state', { root }))?.historical, true)
+    await worker.request('review.diffRefresh', { root, branch: 'feature', view: { from, to: A } })
+    const tab = await worker.request('diff.state', { root })
+    assert.ok(!tab?.historical && tab?.view?.to === A)
+  } finally {
+    await worker.deactivate()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('a view snapshot lists the files of one commit and of a run', async () => {
   const root = fixture()
   const worker = await mountWorker(main, { host: host(root) })

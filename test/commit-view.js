@@ -12,7 +12,7 @@ const hidden = []
 let chain = null
 const reviewing = new Set([root])
 const calls = []
-let reveal = null, holdView = null, holdWhole = null, refuse = false, panel, listeners
+let reveal = null, holdView = null, holdWhole = null, holdTake = null, failLeave = false, refuse = false, panel, listeners
 const repo = () => ({ root, workspaceId: root, name: 'project', head: { hash: branch[0], branch: 'feature' }, operation: null, todoOnly: false, autostashOnly: false })
 const wholeBranch = () => ({ branch: 'feature', base: 'origin/main', from: hash(10), head: branch[0], hashes: [...branch], ...(chain ? { chain: [...chain] } : {}), files: [{ path: 'src/all.ts', status: 'M', from: hash(10), to: branch[0] }] })
 /** rev-list to ^from over first parents; null when `from` is not an ancestor of `to`, which the worker refuses. */
@@ -34,12 +34,16 @@ window.bridge = () => {
       on(name, fn) { listeners[name] = fn },
       async request(name, arg) {
         calls.push([name, arg])
-        if (name === 'reveal.take') { const target = reveal; reveal = null; return target }
+        if (name === 'reveal.take') {
+          if (holdTake) { const wait = holdTake; holdTake = null; await wait }
+          const target = reveal; reveal = null; return target
+        }
         if (name === 'repo.resolve') return { ok: true, repo: repo() }
         if (name === 'repo.refs') return { head: repo().head, locals: [{ name: 'feature', full: 'refs/heads/feature', hash: branch[0] }], remotes: [], tags: [], users: [], me: null }
         if (name === 'repo.watch') return { ok: true }
         if (name === 'log.page') return { commits: log.slice(arg.skip, arg.skip + (arg.limit ?? 48)), hasMore: false }
         if (name === 'log.selectionDepth') return arg.skip
+        if (name === 'review.mode' && arg.active === false && failLeave) { failLeave = false; throw Error('the worker restarted') }
         if (name === 'review.mode') {
           if (arg.active === true) reviewing.add(arg.root)
           if (arg.active === false) reviewing.delete(arg.root)
@@ -299,6 +303,18 @@ async function run() {
   await pause(100)
   expect(!newCommits().classList.contains('show'), 'commits below the branch are not new commits')
   branch.pop()
+  // The agent rebuilt the first-parent line from the base and merged the old line in: no commit on HEAD's chain was there
+  // when the view was picked, so Show runs from the base.
+  hidden.push(commit(27, [29, 25], 'Merge the old line'), commit(29, [28], 'Rebuilt 2'), commit(28, [10], 'Rebuilt 1'))
+  branch.unshift(hash(27), hash(29), hash(28))
+  chain = [hash(27), hash(29), hash(28)]
+  listeners['repo.changed']({ root })
+  await until(() => newCommits()?.textContent.includes('New commits: 3'), 'the rebuilt line shows the banner')
+  ;[...newCommits().querySelectorAll('button')].find((b) => b.textContent === 'Show').click()
+  await until(() => viewFile(hash(27)), 'Show opens the rebuilt line')
+  expect(isView(views().at(-1), 10, 27), 'Show runs from the base when the chain has nothing the view had: ' + JSON.stringify(views().at(-1)))
+  branch.splice(0, 3)
+  hidden.splice(-3)
   chain = null
   // Back to the merge as HEAD for the steps below.
   hidden.pop()
@@ -336,5 +352,35 @@ async function run() {
   listeners['repo.changed']({ root })
   await until(() => newCommits()?.classList.contains('show'), 'a later HEAD shows the banner')
   expect(refreshes().length === count, 'a settled tab must not be refreshed by a later HEAD')
+
+  // 15. The starts that run while a commit is being taken share that take; the last lets it go, so a later start asks anew.
+  const takes = () => calls.filter(([name]) => name === 'reveal.take').length
+  const another = (name) => listeners['workspace.changed']({ context: { workspaceId: root, branch: 'feature', displayName: name } })
+  reveal = { repo: repo(), hash: hash(5), parent: hash(6) }
+  let releaseTake
+  holdTake = new Promise((done) => { releaseTake = done })
+  let taken = takes()
+  mount()
+  await until(() => takes() > taken && !holdTake, 'the take waits')
+  panel.contentWindow.dispatchEvent(new Event('focus'))
+  await pause(50)
+  releaseTake()
+  await until(() => viewFile(hash(5)), 'the shared take shows the commit')
+  expect(takes() === taken + 1, 'two starts asked once')
+  taken = takes()
+  count = calls.length
+  another('elsewhere')
+  await until(() => takes() > taken && calls.slice(count).some(([name]) => name === 'log.page'), 'a later start asks anew')
+  await pause(100)
+  // A failed start lets the take go too: the next start asks again and finds the repository.
+  reveal = { repo: repo(), hash: hash(10), parent: hash(11) }
+  failLeave = true
+  taken = takes()
+  another('again')
+  await until(() => takes() > taken && !failLeave, 'the reveal fails')
+  taken = takes()
+  count = calls.length
+  another('once more')
+  await until(() => takes() > taken && calls.slice(count).some(([name]) => name === 'repo.resolve'), 'the next start recovers')
 }
 run().then(() => 'ok', (error) => String(error.stack)).then((body) => fetch('/result', { method: 'POST', body }))

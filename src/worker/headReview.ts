@@ -101,12 +101,12 @@ export function reviewPage(review: HeadReview, id: string, cursor?: ReviewCursor
   let h = cursor?.hashes ?? 0
   let f = cursor?.files ?? 0
   if (![h, f].every(n => Number.isSafeInteger(n) && n >= 0) || h > review.hashes.length || f > review.files.length) throw new Error(t('reviewRangeChanged'))
-  const hashes = review.hashes.slice(h, h + 8000)
-  h += hashes.length
-  const files = []
-  // The view and the first-parent chain go with the first page only.
+  // The view and the first-parent chain go with the first page only, in place of branch hashes: at most 16000 hashes a page.
   const view = cursor ? undefined : review.view
   const chain = cursor ? undefined : review.chain
+  const hashes = review.hashes.slice(h, h + Math.max(0, Math.min(8000, 16000 - (view?.hashes.length ?? 0) - (chain?.length ?? 0))))
+  h += hashes.length
+  const files = []
   let size = Buffer.byteLength(JSON.stringify([hashes, view ?? null, chain ?? null]))
   while (f < review.files.length) {
     size += Buffer.byteLength(JSON.stringify(review.files[f])) + 1
