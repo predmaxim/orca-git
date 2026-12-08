@@ -62,6 +62,8 @@ let reviewView: ReviewView | null = null
 let viewBase: { head: string; hashes: Set<string> } | null = null
 /** The view the Diff tab last took from a refresh; a view it refused (the agent committed first) is sent again on the next HEAD. */
 let tabView: ReviewView | undefined
+/** The tab has not been sent the view picked or kept through an error: the next loaded snapshot sends it, whichever load wins. */
+let tabBehind = false
 /** The commits of the view the files are of, framed in the log. */
 let viewHashes = new Set<string>()
 let reviewDrafts = new Set<string>()
@@ -800,6 +802,7 @@ function setRepo(next: RepoInfo, reset = false, requestedCommit = false): void {
     pendingView = requestedCommit ? null : readView(next.root, reviewBranch)
     reviewView = reviewing ? pendingView?.view ?? null : null
     viewBase = null
+    tabBehind = false
     viewHashes.clear()
     renderViewBar()
     filter = pendingView ? { ...pendingView.filter } : { branches: ['HEAD'] }
@@ -1311,11 +1314,15 @@ function pickView(): void {
 /** Shows `view` (null: the whole branch) in Files and the Diff tab; the branch as it is now is what later commits are new to. */
 function setReviewView(view: ReviewView | null): void {
   if (!repo || !reviewing) return
+  // The view already shown (a click on its commit, an arrow at the top) keeps the commits that are new to it.
+  if (!sameView(view ?? undefined, reviewView ?? undefined)) {
+    viewBase = snapshot && view ? { head: snapshot.head, hashes: new Set(snapshot.hashes) } : null
+    tabBehind = true
+  }
   reviewView = view
-  viewBase = snapshot && view ? { head: snapshot.head, hashes: new Set(snapshot.hashes) } : null
   rememberView()
   renderViewBar()
-  void loadReviewFiles(undefined, true, true)
+  void loadReviewFiles()
 }
 
 const sameView = (a?: ReviewView, b?: ReviewView) => a?.from === b?.from && a?.to === b?.to
@@ -1339,11 +1346,15 @@ function renderViewBar(): void {
   newCommits.classList.toggle('show', fresh.length > 0)
   if (!base || !head || !fresh.length) return
   const subject = rows[indexByHash.get(fresh[0]) ?? -1]?.subject
-  // From the first parent of the oldest new commit: an amend or rebase leaves the old HEAD outside the branch.
-  const from = rows[indexByHash.get(fresh[fresh.length - 1]) ?? -1]?.parents[0] ?? base.head
+  // Down the first parents of HEAD to the first commit the view was picked with: an amend or rebase leaves the old HEAD
+  // outside the branch, and a merged side branch brings commits rev-list may date below it.
+  const isFresh = new Set(fresh)
+  let from: string | undefined = head
+  while (from && isFresh.has(from)) from = rows[indexByHash.get(from) ?? -1]?.parents[0]
+  from ??= base.head
   newCommits.replaceChildren(
     h('div', { class: 'text' }, fresh.length === 1 && subject ? t('reviewNewCommit', { hash: shortHash(fresh[0]), subject }) : t('reviewNewCommits', { count: fresh.length })),
-    h('button', { class: 'link', onclick: () => setReviewView({ from, to: head }) }, t('reviewShowNew'))
+    h('button', { class: 'link', onclick: () => setReviewView({ from: from!, to: head }) }, t('reviewShowNew'))
   )
 }
 
@@ -1454,11 +1465,8 @@ filesPane.addEventListener('scroll', (event) => {
   if (event.target === filesPane.firstElementChild && !pendingView) rememberView()
 }, true)
 
-/**
- * `refreshTab`: false when the Diff tab already shows what the panel is about to (the worker opened it).
- * `picked`: the user or Workflow chose the view, so the tab follows it even when no snapshot was loaded before.
- */
-async function loadReviewFiles(restore?: PanelView, refreshTab = true, picked = false): Promise<void> {
+/** `refreshTab`: false when the Diff tab already shows what the panel is about to (the worker opened it). */
+async function loadReviewFiles(restore?: PanelView, refreshTab = true): Promise<void> {
   if (!repo || !reviewing) return
   const root = repo.root
   const token = ++filesToken
@@ -1500,9 +1508,10 @@ async function loadReviewFiles(restore?: PanelView, refreshTab = true, picked = 
     void loadReviewNotes(root, next)
     // A view has the same files at any HEAD: a new commit leaves it, and its tab, as they are.
     const pinned = next.view && sameView(previous?.view, next.view) && sameView(tabView, next.view)
-    if ((previous || picked) && !pinned && refreshTab) {
+    if (((previous && !pinned) || tabBehind) && refreshTab) {
       const shown = viewOf(next)
       tabView = undefined
+      tabBehind = false
       void api.refreshReviewDiff(root, next, shown ?? null).then((result) => {
         if (result.ok) tabView = shown
       }, (error) => {
@@ -1525,7 +1534,9 @@ async function loadReviewFiles(restore?: PanelView, refreshTab = true, picked = 
     renderRows()
     updateDetails()
     tabView = undefined
-    void api.refreshReviewDiff(root).catch(() => undefined)
+    // The tab keeps the view the panel keeps, and gets the files with the next snapshot.
+    tabBehind = true
+    void api.refreshReviewDiff(root, undefined, reviewView).catch(() => undefined)
   }
 }
 
@@ -2264,6 +2275,7 @@ orca.plugin.on('review.view', ({ root }: { root: string }) => {
   if (root !== repo?.root || !reviewing) return
   reviewView = null
   viewBase = null
+  tabBehind = false
   rememberView()
   renderViewBar()
   void loadReviewFiles(undefined, false)

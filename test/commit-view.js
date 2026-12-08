@@ -163,6 +163,10 @@ async function run() {
   await until(() => newCommits()?.classList.contains('show'), 'a new commit shows the banner')
   expect(newCommits().textContent.includes(`New commit ${short(hash(20))} «Refactor»`), 'the banner names the new commit: ' + newCommits().textContent)
   expect(refreshes().length === refreshCount && viewFile(hash(5)), 'a new HEAD must not move the view or rebuild the tab')
+  // A click on the commit already viewed keeps its view and the banner.
+  mouse(hash(5))
+  await pause(100)
+  expect(newCommits().classList.contains('show') && viewFile(hash(5)), 're-clicking the viewed commit must keep the banner')
   ;[...newCommits().querySelectorAll('button')].find((b) => b.textContent === 'Show').click()
   await until(() => viewFile(hash(20)), 'Show opens the new commits')
   expect(isView(views().at(-1), 1, 20) && !newCommits().classList.contains('show'), 'Show runs from the old HEAD to the new one')
@@ -186,6 +190,18 @@ async function run() {
   ;[...newCommits().querySelectorAll('button')].find((b) => b.textContent === 'Show').click()
   await until(() => viewFile(hash(22)), 'Show opens the amended commit')
   expect(isView(views().at(-1), 20, 22) && !$('.banner.show')?.textContent.includes('no longer in the branch'), 'Show runs from the first parent of the oldest new commit')
+  // The agent merges a side branch with its own commit: Show opens the merge from the old HEAD, not from the side commit's parent.
+  mouse(hash(3))
+  await until(() => viewFile(hash(3)), 'a view before the merge')
+  log.unshift(commit(24, [22, 23], 'Merge side'), commit(23, [4], 'Side work'))
+  branch.unshift(hash(24))
+  // rev-list lists by date: the side commit can come last, after the old HEAD.
+  branch.push(hash(23))
+  listeners['repo.changed']({ root })
+  await until(() => newCommits()?.textContent.includes('New commits: 2'), 'a merge shows the banner')
+  ;[...newCommits().querySelectorAll('button')].find((b) => b.textContent === 'Show').click()
+  await until(() => viewFile(hash(24)), 'Show opens the merge')
+  expect(isView(views().at(-1), 22, 24), 'Show runs along first parents from HEAD: ' + JSON.stringify(views().at(-1)))
 
   // 7. Esc and Whole branch go back to the whole branch.
   $('.viewport').focus()
@@ -226,6 +242,18 @@ async function run() {
   expect(isView(views().at(-1), 5, 4) && !wholeButton().hidden, 'the restored view is the same')
 
   // 11. Workflow shows a branch commit in its view while review is on; a commit outside the branch opens the journal.
+  // A refresh that overtakes the revealed view in a fresh frame still sends the view to the Diff tab.
+  reveal = { repo: repo(), hash: hash(5), parent: hash(6) }
+  let releaseView
+  holdView = new Promise((done) => { releaseView = done })
+  count = refreshes().length
+  mount()
+  await until(() => !holdView, 'the revealed view is held')
+  const asked = views().length
+  listeners['repo.changed']({ root })
+  await until(() => views().length > asked && viewFile(hash(5)), 'a refresh loads the revealed view first')
+  releaseView()
+  await until(() => refreshes().slice(count).some((input) => isView(input.view, 6, 5)), 'an overtaken pick must still reach the Diff tab')
   reveal = { repo: repo(), hash: hash(3), parent: hash(4) }
   count = refreshes().length
   mount()
