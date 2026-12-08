@@ -1339,9 +1339,11 @@ function renderViewBar(): void {
   newCommits.classList.toggle('show', fresh.length > 0)
   if (!base || !head || !fresh.length) return
   const subject = rows[indexByHash.get(fresh[0]) ?? -1]?.subject
+  // From the first parent of the oldest new commit: an amend or rebase leaves the old HEAD outside the branch.
+  const from = rows[indexByHash.get(fresh[fresh.length - 1]) ?? -1]?.parents[0] ?? base.head
   newCommits.replaceChildren(
     h('div', { class: 'text' }, fresh.length === 1 && subject ? t('reviewNewCommit', { hash: shortHash(fresh[0]), subject }) : t('reviewNewCommits', { count: fresh.length })),
-    h('button', { class: 'link', onclick: () => setReviewView({ from: base.head, to: head }) }, t('reviewShowNew'))
+    h('button', { class: 'link', onclick: () => setReviewView({ from, to: head }) }, t('reviewShowNew'))
   )
 }
 

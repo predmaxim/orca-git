@@ -12,11 +12,14 @@ const calls = []
 let reveal = null, holdView = null, refuse = false, panel, listeners
 const repo = () => ({ root, workspaceId: root, name: 'project', head: { hash: branch[0], branch: 'feature' }, operation: null, todoOnly: false, autostashOnly: false })
 const wholeBranch = () => ({ branch: 'feature', base: 'origin/main', from: hash(10), head: branch[0], hashes: [...branch], files: [{ path: 'src/all.ts', status: 'M', from: hash(10), to: branch[0] }] })
-/** rev-list to ^from over first parents. */
+/** rev-list to ^from over first parents; null when `from` is not an ancestor of `to`, which the worker refuses. */
 function between({ from, to }) {
   const hashes = []
-  for (let c = log.find((r) => r.hash === to); c && c.hash !== from; c = log.find((r) => r.hash === c.parents[0])) hashes.push(c.hash)
-  return hashes
+  for (let c = log.find((r) => r.hash === to); c; c = log.find((r) => r.hash === c.parents[0])) {
+    if (c.hash === from) return hashes
+    hashes.push(c.hash)
+  }
+  return null
 }
 
 window.bridge = () => {
@@ -41,8 +44,8 @@ window.bridge = () => {
         if (name === 'review.snapshot') {
           if (!arg.view) return wholeBranch()
           if (holdView) { const wait = holdView; holdView = null; await wait }
-          if (!branch.includes(arg.view.to)) return { ...wholeBranch(), gone: true }
           const hashes = between(arg.view)
+          if (!branch.includes(arg.view.to) || !hashes) return { ...wholeBranch(), gone: true }
           const subject = hashes.length === 1 ? { subject: log.find((c) => c.hash === arg.view.to).subject } : {}
           return { ...wholeBranch(), files: [{ path: 'src/view-' + short(arg.view.to) + '.ts', status: 'M', from: arg.view.from, to: arg.view.to }], view: { from: arg.view.from, to: arg.view.to, hashes, ...subject } }
         }
@@ -173,6 +176,16 @@ async function run() {
   branch.unshift(hash(21))
   listeners['repo.changed']({ root })
   await until(() => refreshes().slice(count).some((input) => isView(input.view, 3, 2)), 'a view the tab refused must be sent again on the next HEAD')
+  // The agent amends the HEAD the view was picked on: Show opens the amended commit, from its first parent.
+  mouse(hash(3))
+  await until(() => viewFile(hash(3)), 'a view before the amend')
+  log[at(hash(21))] = commit(22, [20], 'Rename again')
+  branch[0] = hash(22)
+  listeners['repo.changed']({ root })
+  await until(() => newCommits()?.textContent.includes(`New commit ${short(hash(22))} «Rename again»`), 'an amended HEAD shows the banner')
+  ;[...newCommits().querySelectorAll('button')].find((b) => b.textContent === 'Show').click()
+  await until(() => viewFile(hash(22)), 'Show opens the amended commit')
+  expect(isView(views().at(-1), 20, 22) && !$('.banner.show')?.textContent.includes('no longer in the branch'), 'Show runs from the first parent of the oldest new commit')
 
   // 7. Esc and Whole branch go back to the whole branch.
   $('.viewport').focus()
