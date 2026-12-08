@@ -388,7 +388,9 @@ async function syncReviewTab(root: string, options: ReviewOpen = {}): Promise<{ 
   // A response is capped at 1 MiB: the view's commits go with the files.
   const { first, count } = files.length ? fitWindow(files, index, 900_000 - (view ? new TextEncoder().encode(JSON.stringify(view)).length : 0)) : { first: 0, count: 0 }
   // A view has the same files at any HEAD: its tab keeps its opening and window, so a new commit does not rebuild it under the user.
-  const pinned = !options.target && !viewChanged && view !== undefined && saved != null && !reason && !previous?.state.reason
+  // A tab that shows another branch is rebuilt.
+  const pinned = !options.target && !viewChanged && view !== undefined && saved != null && (!previous || previous.target === saved) &&
+    !reason && !previous?.state.reason
   const open = pinned || (!options.target && !viewChanged && !previous && saved?.head === head && saved?.from === from) ? saved!.open : randomBytes(6).toString('hex')
   const state: DiffTabState = pinned && previous ? { ...previous.state, head } : {
     root, review: true, branch, head, open, files: files.slice(first, first + count), index: files.length ? index - first : 0,

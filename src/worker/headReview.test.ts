@@ -482,6 +482,15 @@ test('the review tab shows a view and keeps its page when the branch grows', asy
     await worker.request('review.diffRefresh', { root, view: { from: A, to: B } })
     let state = await worker.request('diff.state', { root })
     assert.deepEqual([state?.open, state?.head, state?.view?.to], [shown?.open, E, B])
+    // Coming back from another branch shows this branch's view, not the other branch's tab.
+    git(root, 'switch', '-qc', 'other')
+    write(root, 'd.txt', 'd\n', 'add d')
+    await worker.request('review.diffRefresh', { root })
+    assert.equal((await worker.request('diff.state', { root }))?.branch, 'other')
+    git(root, 'switch', '-q', 'feature')
+    await worker.request('review.diffRefresh', { root, view: { from: A, to: B } })
+    state = await worker.request('diff.state', { root })
+    assert.deepEqual([state?.branch, state?.head, state?.files.map(f => f.path), state?.view?.to], ['feature', E, ['b.txt'], B])
     // Leaving the review and coming back finds the view.
     await worker.request('review.mode', { root, active: false })
     await worker.request('review.mode', { root, active: true })
