@@ -300,6 +300,33 @@ test('a view the panel picks takes the tab out of a note\'s original context', a
   }
 })
 
+test('a note\'s original context keeps the view after Orca restarts the worker', async () => {
+  const root = fixture()
+  const h = host(root)
+  let worker = await mountWorker(main, { host: h })
+  try {
+    const from = feature(root)
+    await worker.request('review.mode', { root, active: true })
+    const A = write(root, 'a.txt', SIX, 'add a')
+    write(root, 'b.txt', 'b\n', 'add b')
+    const added = await worker.request('notes.add', { root, branch: 'feature', head: A, view: { from, to: A }, draft: noteOn(root, A, 'a.txt', 3) })
+    assert.ok(added.ok && added.note)
+    assert.deepEqual(await worker.request('review.diffOpen', { root, path: 'a.txt' }), { ok: true })
+    assert.deepEqual(await worker.request('review.diffRefresh', { root, branch: 'feature', view: { from, to: A } }), { ok: true })
+    await worker.deactivate()
+    worker = await mountWorker(main, { host: h })
+    assert.equal((await worker.request('notes.open', { root, id: added.note.id })).ok, true)
+    assert.equal((await worker.request('diff.state', { root }))?.historical, true)
+    await worker.request('review.diffRefresh', { root, branch: 'feature', view: { from, to: A } })
+    assert.equal((await worker.request('diff.state', { root }))?.historical, true, 'the same view keeps the context')
+    await worker.request('review.diffRefresh', { root, branch: 'feature', view: null })
+    assert.ok(!(await worker.request('diff.state', { root }))?.historical, 'the whole branch leaves the context')
+  } finally {
+    await worker.deactivate()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('a view snapshot lists the files of one commit and of a run', async () => {
   const root = fixture()
   const worker = await mountWorker(main, { host: host(root) })

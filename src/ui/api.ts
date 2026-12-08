@@ -99,7 +99,7 @@ export const api = {
   },
   openReviewDiff: (root: string, file?: SelectionFile, note?: string, branch?: string, view?: ReviewView): Promise<{ ok: boolean; reason?: string }> =>
     call('review.diffOpen', { root, path: file?.path, from: file?.from, to: file?.to, note, branch, view }, LONG),
-  /** `view`: null or absent, the whole branch. */
+  /** `view`: null, the whole branch; absent, the view the tab already has (a tab asking to be built anew). */
   refreshReviewDiff: (root: string, snapshot?: HeadReview, view?: ReviewView | null): Promise<{ ok: boolean; reason?: string }> =>
     call('review.diffRefresh', { root, head: snapshot?.head, from: snapshot?.from, branch: snapshot?.branch, view }, LONG),
   /** Opens the Diff tab on thread `id` in the whole branch; the panel leaves its view on the `review.view` event. */

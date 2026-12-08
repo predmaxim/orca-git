@@ -336,7 +336,9 @@ async function syncReviewTab(root: string, options: ReviewOpen = {}): Promise<{ 
   }
   const saved = previous?.target.branch === branch ? previous.target
     : await orcaApi.storage.get(reviewTabKey(root, branch)) as SavedReviewTarget | null
-  let target: ReviewTarget | undefined = options.target ?? saved ?? undefined
+  // A note's original context keeps the view the tab had, from storage too once Orca restarted the worker: the same view sent
+  // again keeps the context; another view, or the whole branch, leaves it.
+  let target: ReviewTarget | undefined = options.target?.historical && saved?.view ? { view: saved.view, ...options.target } : options.target ?? saved ?? undefined
   if (!target) {
     const last = previous?.target ?? (typeof lastBranch === 'string' && lastBranch !== branch
       ? await orcaApi.storage.get(reviewTabKey(root, lastBranch)) as SavedReviewTarget | null : null)
@@ -882,9 +884,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const index = noteFileIndex(files, note, -1)
     if (index < 0) return { ok: false, reason: t('noteFileMissing') }
     if (inReview) {
-      // The panel's view stays the tab's: sent again it keeps this context; another one, or the whole branch, leaves it.
-      const view = reviewTabs.get(key)?.target.view
-      return syncReviewTab(key, { target: { historical: hash, ...(range ? { historicalFrom: range.from } : {}), path: files[index].path, reveal: note.id, ...(view ? { view } : {}) }, historyFiles: files, focus: true })
+      return syncReviewTab(key, { target: { historical: hash, ...(range ? { historicalFrom: range.from } : {}), path: files[index].path, reveal: note.id }, historyFiles: files, focus: true })
     }
     const shown = await showDiff(key, [hash], files, index, note.id)
     if (shown.ok) orca.panels.post('commit.reveal', { root: key, hash, path: files[index].path })
