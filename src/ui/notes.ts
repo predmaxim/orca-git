@@ -1,7 +1,7 @@
 // Review notes in the Diff tab: the selection and its button, the editor, the threads under their lines and the list of all notes.
-import type { FileDiff, NoteDraft, NoteImage, NoteMessage, NotePoint, NoteResult, NoteSide, NoteVerdict, ReviewNote, SelectionFile } from '../shared/protocol.ts'
+import type { FileDiff, NoteDraft, NoteImage, NoteMessage, NotePoint, NoteResult, NoteSide, NoteVerdict, ReviewNote, SelectionFile, ViewRange } from '../shared/protocol.ts'
 import { t, type MessageKey } from '../shared/i18n.ts'
-import { draftCoordinates, lastAnswer, MAX_BODY, MAX_IMAGES, MAX_QUOTE, MAX_REVIEW_SKILLS, noteBlob, noteFileIndex, stateOf, unsentOf } from '../shared/notes.ts'
+import { draftCoordinates, lastAnswer, MAX_BODY, MAX_IMAGES, MAX_QUOTE, MAX_REVIEW_SKILLS, neverSent, noteBlob, noteFileIndex, stateOf, unsentOf } from '../shared/notes.ts'
 import { api, copyText, errorMessage, orca } from './api.ts'
 import type { DiffMode } from './diff.ts'
 import { h, icon, ICONS } from './dom.ts'
@@ -10,7 +10,7 @@ import { markRange } from './highlight.ts'
 import { disposeImages, thumbnail, uploadImage } from './images.ts'
 import { mdDom } from './markdown.ts'
 import { closePopups, showMenu, showPopover, type MenuEntry } from './menu.ts'
-import { active, authorOf, anchor, continues, coveredRange, marksUnsent, notesText, pickSide, showsVerdict, sideLines, unsent, whereOf } from './notemodel.ts'
+import { active, authorOf, anchor, continues, coveredRange, marksUnsent, notesText, pickSide, placedSide, showsVerdict, sideLines, unsent, whereOf } from './notemodel.ts'
 import { readDrafts, writeDraft, type ReviewDraft as Draft } from './reviewdrafts.ts'
 import { browseDir, skillSuggestions } from './skillmodel.ts'
 
@@ -42,7 +42,8 @@ export interface NotesView {
 /** Where a note goes: everything of a draft but its text and images. */
 type Anchor = Omit<NoteDraft, 'body' | 'images'>
 /** `file`: the index of the file it was opened in, which a thread carried there is not tied to by its blob. */
-type Editor = { anchor: Anchor; original: Anchor; branch?: string; detached: boolean; id?: string; message?: string; start: string; images: NoteImage[]; sending: string[]; el: HTMLElement; area: HTMLTextAreaElement; error: HTMLElement; end: HTMLElement; file: number; draft?: string }
+/** `version`: the commit the draft was typed on, kept as its draft moves to other views. */
+type Editor = { anchor: Anchor; original: Anchor; branch?: string; detached: boolean; id?: string; message?: string; start: string; images: NoteImage[]; sending: string[]; el: HTMLElement; area: HTMLTextAreaElement; error: HTMLElement; end: HTMLElement; file: number; draft?: string; version?: string }
 
 const typed = (e: Editor) => e.area.value !== e.start || (e.message === undefined && e.images.length > 0) || e.sending.length > 0
 
@@ -109,6 +110,11 @@ function labels(n: ReviewNote): HTMLElement[] {
   if (state === 'waiting') return [h('span', { class: 'd-label' }, icon('clock'), t('noteSent'))]
   return state === 'resolved' ? [label('noteResolve', 'resolved')] : state === 'unsent' ? [label('noteUnsent')] : []
 }
+
+/** Outdated, with the commit that changed its lines in the tip when it is known; `named` says that commit in the text too. */
+const outdatedLabel = (n: ReviewNote, named: boolean) =>
+  h('span', { class: 'd-label outdated', title: n.changedBy ? t('noteOutdatedByTip', { rev: shortHash(n.changedBy) }) : t('noteOutdatedTip', { rev: shortHash(n.rev) }) },
+    named && n.changedBy ? t('noteOutdatedBy', { rev: shortHash(n.changedBy) }) : t('noteOutdated'))
 
 /** A key of the editor and what it does: Enter save. The spaces are for the field's description, which reads this line; the flex gaps draw them. */
 const key = (name: string, what: MessageKey) => h('span', null, h('kbd', null, name), ' ', t(what), ' ')
@@ -265,6 +271,8 @@ function pathField(options: {
 export function mountNotes(options: {
   branch: string
   head: string
+  /** The review view the files are of; absent for the whole branch. */
+  view?: ViewRange & { count: number }
   historical?: boolean
   source?: string
   draftHost: HTMLElement
@@ -281,6 +289,10 @@ export function mountNotes(options: {
   closed(): void
 }): NotesView {
   const { root, files } = options
+  // The worker takes a view as its two commits.
+  const view = options.view && { from: options.view.from, to: options.view.to }
+  /** The commit a draft typed here is on. */
+  const version = options.view?.to ?? options.head
   let notes: ReviewNote[] = []
   let legacy: ReviewNote[] = []
   /** The notes of the diff shown, oldest first. */
@@ -335,6 +347,8 @@ export function mountNotes(options: {
     sendCount
   )
   const notices = () => [refused, warning].filter(Boolean)
+  /** What Send all takes: the threads in the branch's code, and outdated ones never sent. */
+  const sendable = (n: ReviewNote) => !n.outdated || neverSent(n)
   const syncCount = () => {
     const unresolved = active(notes.filter(n => !n.outdated)).length
     count.textContent = String(unresolved)
@@ -343,7 +357,7 @@ export function mountNotes(options: {
     const said = notices()
     button.classList.toggle('notes-warn', said.length > 0)
     button.title = said.length ? said.join('\n') : t('notesButtonTip')
-    const open = unsent(notes.filter(n => !n.outdated)).length
+    const open = unsent(notes.filter(sendable)).length
     sendCount.textContent = String(open)
     sendButton.title = sendButton.ariaLabel = t('notesSend', { count: open })
     sendButton.style.display = open ? '' : 'none'
@@ -384,7 +398,7 @@ export function mountNotes(options: {
     try {
       await updateDraftPlaces().catch(error => { said = errorMessage(error) })
       if (mine !== loads) return
-      list = await api.reviewNotes(root, options.branch, options.head)
+      list = await api.reviewNotes(root, options.branch, options.head, view)
       said = [said, list.warning].filter(Boolean).join(' ')
     } catch (caught) {
       said = t('notesLoadFailed', { error: errorMessage(caught) })
@@ -440,7 +454,7 @@ export function mountNotes(options: {
     const mine = loads
     const list = readDrafts(root)
     if (list.length) {
-      const placements = await api.placeDrafts(root, options.branch, options.head, list.map(({ anchor, branch }) => ({ anchor, branch })))
+      const placements = await api.placeDrafts(root, options.branch, options.head, list.map(({ anchor, branch, version }) => ({ anchor, branch, version })), view)
       if (mine !== loads) return
       const current = readDrafts(root)
       list.forEach((d, i) => {
@@ -474,7 +488,7 @@ export function mountNotes(options: {
       if (!e.detached) draftPlaces.set(key, { branch: e.branch, at: e.anchor, path: files[e.file]?.path })
       kept = storeDraft(key, {
         key, branch: e.branch, anchor: { ...draftCoordinates(e.original), quote: e.original.quote }, of: e.id ? { id: e.id, message: e.message } : undefined,
-        text: e.area.value, start: e.start, images: e.images
+        text: e.area.value, start: e.start, images: e.images, version: e.version
       })
       if (kept) e.draft = key
       else if (!e.draft) draftPlaces.delete(key)
@@ -608,7 +622,7 @@ export function mountNotes(options: {
     if (editor?.detached) {
       const e = editor
       if (e.sending.length || saving) return false
-      const draft: Draft = { key: e.draft ?? newDraftKey(), branch: options.branch, anchor: at, text: e.area.value, start: '', images: e.images }
+      const draft: Draft = { key: e.draft ?? newDraftKey(), branch: options.branch, anchor: at, text: e.area.value, start: '', images: e.images, version }
       if (!storeDraft(draft.key, draft)) { e.error.textContent = t('reviewDraftFull'); return false }
       editor = null
       openEditor(at, undefined, draft.text, draft.images, '', draft)
@@ -650,7 +664,7 @@ export function mountNotes(options: {
     const error = h('div', { class: 'd-note-error' })
     const strip = h('div', { class: 'd-note-images' })
     const end = h('span', { class: 'd-note-end' })
-    const mine: Editor = { anchor: at, original: draft?.anchor ?? at, branch: draft?.branch ?? (detached ? undefined : options.branch), detached, draft: draft?.key, id: of?.id, message: of?.message, start, images, sending: [], el: h('div', { class: 'd-note-edit' }, area, strip, error), area, error, end, file: file && !detached ? files.indexOf(file) : -1 }
+    const mine: Editor = { anchor: at, original: draft?.anchor ?? at, branch: draft?.branch ?? (detached ? undefined : options.branch), detached, draft: draft?.key, id: of?.id, message: of?.message, start, images, sending: [], el: h('div', { class: 'd-note-edit' }, area, strip, error), area, error, end, file: file && !detached ? files.indexOf(file) : -1, version: draft ? draft.version : version }
     area.addEventListener('input', () => {
       if (keepDraft(mine) && held && !saving && !mine.sending.length) { held = false; options.closed() }
     })
@@ -808,7 +822,7 @@ export function mountNotes(options: {
       const body = open.area.value
       const images = open.images.length ? open.images : undefined
       const result = !open.id
-        ? await api.noteAdd(root, { ...open.anchor, body, ...(images ? { images } : {}) }, options.branch, options.head)
+        ? await api.noteAdd(root, { ...open.anchor, body, ...(images ? { images } : {}) }, options.branch, options.head, view)
         : open.message
           ? await api.noteEdit(root, open.id, open.message, body)
           : await api.noteReply(root, open.id, body, images)
@@ -901,6 +915,12 @@ export function mountNotes(options: {
       void change(n.id, api.noteResolve(root, n.id, yes)).then(() => refocus(n.id, '.d-note-toggle'))
     }
     const toggle = resolved ? action('undo', 'noteReopen', () => resolve(false)) : action('check', 'noteResolve', () => resolve(true))
+    // Where the view placed it: on the old side its commit rewrote, or in code the branch has changed since.
+    const placed = [
+      n.changedHere ? label((options.view?.count ?? 0) > 1 ? 'noteChangedHereRun' : 'noteChangedHere') : null,
+      n.outdated ? outdatedLabel(n, true) : null
+    ]
+    const at = { ...n, side: placedSide(n) }
     toggle.classList.add('d-note-toggle')
     const state = stateOf(n)
     // Sending again takes the sent mark off the messages nobody answered, so they go with the next sending.
@@ -922,6 +942,7 @@ export function mountNotes(options: {
             { class: 'd-note-fold', 'aria-expanded': 'false', onclick: fold },
             icon('chevronRight'),
             ...labels(n),
+            ...placed,
             h('span', { class: 'd-note-first' }, firstLine(n.messages[0]?.body ?? '')),
             h('span', { class: 'muted' }, t('noteMessages', { count: n.messages.length }))
           ),
@@ -929,8 +950,8 @@ export function mountNotes(options: {
         )
       )
     const head = resolved
-      ? h('button', { class: 'd-note-head d-note-fold', 'aria-expanded': 'true', onclick: fold }, icon('chevronDown'), where(n), ...labels(n))
-      : h('div', { class: 'd-note-head' }, where(n), ...labels(n))
+      ? h('button', { class: 'd-note-head d-note-fold', 'aria-expanded': 'true', onclick: fold }, icon('chevronDown'), where(at), ...labels(n), ...placed)
+      : h('div', { class: 'd-note-head' }, where(at), ...labels(n), ...placed)
     const marks = marksUnsent(n)
     // A reply being written stays in its thread, resolved meanwhile or not; a new one starts only in a thread not resolved.
     const replying = mine && !mine.message ? mine : null
@@ -1165,7 +1186,7 @@ export function mountNotes(options: {
   }
 
   async function openSend(requested?: ReviewNote, trigger = sendButton): Promise<void> {
-    const all = unsent(requested ? [requested] : notes.filter(n => !n.outdated))
+    const all = unsent(requested ? [requested] : notes.filter(sendable))
     if (!all.length) return
     // The earlier agent, when its terminal is open and it is free, takes the next messages: no kind to pick.
     const same = await api.notesAgent(root).then((r) => r.agent, () => null)
@@ -1187,25 +1208,29 @@ export function mountNotes(options: {
 
   function shownIn(n: ReviewNote): number {
     if (options.historical) return n.id === options.source ? noteFileIndex(files, n, file ? files.indexOf(file) : -1) : -1
-    return n.outdated ? -1 : files.findIndex(f => f.path === n.reviewPath)
+    // A view places outdated notes too; the whole branch places none.
+    return n.reviewPath ? files.findIndex(f => f.path === n.reviewPath) : -1
   }
 
   function item(n: ReviewNote): HTMLElement {
     // A note carried to the file shown is there, at its lines in this version.
     const index = shownIn(n)
+    // A live thread the view does not show opens in the whole branch, where it can be answered.
+    const elsewhere = view !== undefined && !n.outdated && !n.reviewPath
     return h(
       'div',
       { class: `notes-item${n.resolvedAt !== undefined ? ' resolved' : ''}` },
       h(
         'button',
-        { class: 'notes-open', onclick: () => (index >= 0 ? reveal(index, n.id) : void openCommit(n.id)) },
+        { class: 'notes-open', onclick: () => (index >= 0 ? reveal(index, n.id) : void openCommit(n.id, elsewhere)) },
         h(
           'span',
           { class: 'notes-where' },
           h('span', { class: 'path', title: `${n.path}:${lineSpan(n)}` }, `${n.path}:${lineSpan(n)}`),
           label(n.side === 'old' ? 'noteSideOld' : 'noteSideNew'),
           ...labels(n),
-          n.outdated ? h('span', { class: 'd-label outdated', title: t('noteOutdatedTip', { rev: shortHash(n.rev) }) }, t('noteOutdated')) : null,
+          n.outdated ? outdatedLabel(n, false) : null,
+          elsewhere ? h('span', { class: 'd-label', title: t('noteNotInViewTip') }, t('noteNotInView')) : null,
           h('span', { class: 'muted' }, t('noteMessages', { count: n.messages.length }))
         ),
         h('span', { class: 'mono muted' }, firstLine(n.quote)),
@@ -1223,11 +1248,14 @@ export function mountNotes(options: {
     )
   }
 
-  /** A note this tab does not show: the worker opens the commit whose own diff shows it, in this tab; a refusal shows at the top of the list. */
-  async function openCommit(id: string): Promise<void> {
+  /**
+   * A note this tab does not show: the worker opens, in this tab, the commit whose own diff shows it, or with `whole` the whole
+   * branch, which the panel then shows too; a refusal shows at the top of the list.
+   */
+  async function openCommit(id: string, whole = false): Promise<void> {
     closeList?.()
     try {
-      const result = await api.notesOpen(root, id)
+      const result = await (whole ? api.reviewWhole(root, id) : api.notesOpen(root, id))
       if (!result.ok) notify(result.reason ?? '')
     } catch (caught) {
       notify(errorMessage(caught))
@@ -1275,7 +1303,7 @@ export function mountNotes(options: {
     openList,
     rowsAfter(side, line, mode) {
       if (editorOnly()) return []
-      const rows = shown.filter((n) => n.side === side && n.end.line === line).map((n) => row(side, mode, card(n)))
+      const rows = shown.filter((n) => placedSide(n) === side && n.end.line === line).map((n) => row(side, mode, card(n)))
       const open = editor
       // A new note's editor stands in a card of its own, headed with where it will be.
       if (open && !open.detached && !open.id && files[open.file] === file && open.anchor.side === side && open.anchor.end.line === line && open.anchor.blob === blobOf(side))
@@ -1286,7 +1314,7 @@ export function mountNotes(options: {
       // The text a new note's open editor is about stays marked, as a note's is.
       const draft = editor && !editor.detached && !editor.id && files[editor.file] === file && editor.anchor.blob === blobOf(side) ? [editor.anchor] : []
       for (const n of [...shown, ...draft]) {
-        const range = coveredRange(n, side, line, length)
+        const range = coveredRange({ ...n, side: placedSide(n) }, side, line, length)
         if (range) html = markRange(html, range[0], range[1], 'note-mark')
       }
       return html
@@ -1297,7 +1325,7 @@ export function mountNotes(options: {
       file = nextFile
       shown = options.historical
         ? [...notes, ...legacy].filter(n => n.id === options.source && n.blob === noteBlob(nextFile, n.side))
-        : notes.filter(n => !n.outdated && n.reviewPath === nextFile.path)
+        : notes.filter(n => n.reviewPath === nextFile.path)
       // The side a selection starts on: CSS keeps the other side and the cards out of it.
       lines.addEventListener('mousedown', (event) => {
         if (event.button !== 0) return

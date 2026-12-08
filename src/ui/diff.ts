@@ -1,4 +1,4 @@
-import type { DiffHunk, DiffLine, FileDiff, NoteSide, SelectionFile } from '../shared/protocol.ts'
+import type { DiffHunk, DiffLine, FileDiff, NoteSide, SelectionFile, ViewRange } from '../shared/protocol.ts'
 import { api, errorMessage } from './api.ts'
 import { h, icon } from './dom.ts'
 import { changeBlocks, changedRange, splitRows, type ChangeKind } from './diffmodel.ts'
@@ -7,6 +7,7 @@ import { shortHash, statusName } from './format.ts'
 import { t } from '../shared/i18n.ts'
 import { highlightLines, languageFor, loadLanguage, markRange } from './highlight.ts'
 import { findKey, withKey } from './keys.ts'
+import { placedSide } from './notemodel.ts'
 import { mountNotes, type NotesView } from './notes.ts'
 import { mountOverview, type OverviewMark } from './overview.ts'
 
@@ -16,6 +17,8 @@ export interface DiffOptions {
   review?: boolean
   branch?: string
   head?: string
+  /** The review view the files are of, with its commit count; absent for the whole branch. */
+  view?: ViewRange & { count: number }
   historical?: boolean
   source?: string
   list?: boolean
@@ -178,7 +181,7 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
   const overview = mountOverview(body)
   const draftHost = h('div', { class: 'd-draft-host' })
   const notes = options.review && options.branch && options.head ? mountNotes({
-    branch: options.branch, head: options.head, historical: options.historical, source: options.source, draftHost,
+    branch: options.branch, head: options.head, view: options.view, historical: options.historical, source: options.source, draftHost,
     root,
     files,
     agent: options.noteAgent,
@@ -212,6 +215,11 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
   const splitButton = h('button', { class: 'tool', title: withKey(t('diffSplitTip'), 'layout'), onclick: () => setMode('split') }, t('diffSplit'))
   const unifiedButton = h('button', { class: 'tool', title: withKey(t('diffUnifiedTip'), 'layout'), onclick: () => setMode('unified') }, t('diffUnified'))
   const wholeButton = h('button', { class: 'tool', title: withKey(t('diffWholeFileTip'), 'wholeFile'), onclick: () => setWhole(!wholeFile) }, t('diffWholeFile'))
+  // The view the files are of, as the panel's Files header names it: one commit with its subject, or the oldest…newest of a run.
+  const range = options.view
+  const caption = !range ? null
+    : range.count > 1 ? t('reviewViewRun', { first: shortHash(range.hashes.at(-1) ?? range.from), last: shortHash(range.to), commits: t('commitsCount', { count: range.count }) })
+    : range.subject ? t('reviewViewCommit', { hash: shortHash(range.to), subject: range.subject }) : shortHash(range.to)
   const view = h(
     'div',
     { class: 'diff-view' },
@@ -249,7 +257,8 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
     title.replaceChildren(
       h('span', { class: `status-letter st-${letter}`, title: statusName(letter) ?? file.status }, letter),
       fileIcon(file.path),
-      h('span', { class: 'path', title: path }, h('bdi', { dir: 'ltr' }, path))
+      h('span', { class: 'path', title: path }, h('bdi', { dir: 'ltr' }, path)),
+      ...(caption ? [h('span', { class: 'diff-caption muted', title: caption }, caption)] : [])
     )
     info.textContent = `${file.from ? shortHash(file.from) : t('diffFromEmpty')}..${shortHash(file.to)}  ${path}`
     counter.textContent = t('diffFileCounter', { index: index + 1, count: files.length })
@@ -287,8 +296,8 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
   function noteMarks(lines: HTMLElement): OverviewMark[] {
     const row = (side: NoteSide, line: number) => lines.querySelector(`.d-code[data-${side}="${line}"]`)?.closest<HTMLElement>('.d-row')
     return (notes?.visible() ?? []).flatMap((n): OverviewMark[] => {
-      const from = row(n.side, n.start.line)
-      const to = row(n.side, n.end.line)
+      const from = row(placedSide(n), n.start.line)
+      const to = row(placedSide(n), n.end.line)
       const text = (n.messages[0]?.body ?? '').split('\n', 1)[0]
       return from && to ? [{ from, to, kind: n.resolvedAt === undefined ? 'note' : 'note-resolved', title: t('overviewNote', { lines: lineSpan(n.start.line, n.end.line), text }) }] : []
     })

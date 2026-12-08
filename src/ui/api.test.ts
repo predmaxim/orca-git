@@ -5,7 +5,7 @@ import { test } from 'node:test'
 const requests: { name: string; input: Record<string, unknown> }[] = []
 ;(globalThis as unknown as { orca: unknown }).orca = {
   locale: 'en',
-  plugin: { request: async (name: string, input: Record<string, unknown>) => { requests.push({ name, input }); if (name === 'drafts.place') return (input.anchors as unknown[]).map(() => ({})) } }
+  plugin: { request: async (name: string, input: Record<string, unknown>) => { requests.push({ name, input }); if (name === 'drafts.place') return (input.anchors as unknown[]).map(() => ({})); if (name === 'review.snapshot') return { hashes: [], files: [] } } }
 }
 const { api } = await import('./api.ts')
 
@@ -59,4 +59,26 @@ test('draft placement strips legacy conversation history and pages ten long Unic
   const sent = requests.flatMap(r=>r.input.anchors as typeof anchors)
   assert.deepEqual(sent.map(d=>d.anchor.start.line),anchors.map(d=>d.anchor.start.line))
   assert.ok(sent.every(d=>!('messages' in d.anchor) && !('quote' in d.anchor)))
+})
+
+test('the review requests carry the view, a refresh to the whole branch says null, and a thread opens in the whole branch by its id', async () => {
+  const view = { from: 'f'.repeat(40), to: 't'.repeat(40) }
+  await api.reviewSnapshot('/r', view)
+  assert.deepEqual(requests[requests.length - 1], { name: 'review.snapshot', input: { root: '/r', view, locale: 'en' } })
+  await api.refreshReviewDiff('/r', undefined, null)
+  assert.deepEqual(last(), { root: '/r', view: null, locale: 'en' })
+  await api.refreshReviewDiff('/r', undefined, view)
+  assert.deepEqual(last().view, view)
+  await api.openReviewDiff('/r', { status: 'M', path: 'a.ts', from: view.from, to: view.to }, undefined, 'topic', view)
+  assert.deepEqual(last(), { root: '/r', path: 'a.ts', from: view.from, to: view.to, branch: 'topic', view, locale: 'en' })
+  await api.reviewNotes('/r', 'topic', 'head', view)
+  assert.deepEqual(last(), { root: '/r', branch: 'topic', head: 'head', view, locale: 'en' })
+  await api.noteAdd('/r', { path: 'a.ts', body: 'x' } as unknown as Parameters<typeof api.noteAdd>[1], 'topic', 'head', view)
+  assert.deepEqual(last().view, view)
+  const anchor = { path: 'a.ts', rev: view.to, blob: 'b'.repeat(40), side: 'new' as const, start: { line: 1, col: 0 }, end: { line: 1, col: 1 } }
+  await api.placeDrafts('/r', 'topic', 'head', [{ anchor, branch: 'topic', version: view.to }], view)
+  assert.deepEqual(last(), { root: '/r', branch: 'topic', head: 'head', view, anchors: [{ anchor, branch: 'topic', version: view.to }], locale: 'en' })
+  await api.reviewWhole('/r', 'abcdef012345')
+  assert.deepEqual(requests[requests.length - 1], { name: 'review.whole', input: { root: '/r', id: 'abcdef012345', locale: 'en' } })
+  for (const r of requests.slice(-9)) isJson(r.input)
 })

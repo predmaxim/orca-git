@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { DiffHunk, NoteMessage, ReviewNote } from '../shared/protocol.ts'
-import { active, anchor, continues, coveredRange, fromBase64, GROUP_GAP_MS, marksUnsent, notesText, pickSide, showsVerdict, sideLines, toBase64, unsent, uploadParts, whereOf } from './notemodel.ts'
+import { active, anchor, continues, coveredRange, fromBase64, GROUP_GAP_MS, marksUnsent, notesText, pickSide, placedSide, showsVerdict, sideLines, toBase64, unsent, uploadParts, whereOf } from './notemodel.ts'
+import { neverSent } from '../shared/notes.ts'
 
 const hunks: DiffHunk[] = [
   {
@@ -124,4 +125,15 @@ test('base64 of a part: 60000 characters for 45000 bytes, and back to the same b
   assert.equal(text.length, 60000)
   assert.deepEqual(fromBase64(text), bytes)
   assert.deepEqual(fromBase64(''), new Uint8Array())
+})
+
+test('a new-side note the view rewrote stands on the old side; a thread is never sent until a message of the user went out', () => {
+  const n = { side: 'new', messages: [] } as unknown as ReviewNote
+  assert.equal(placedSide(n), 'new')
+  assert.equal(placedSide({ ...n, changedHere: true }), 'old')
+  assert.equal(placedSide({ ...n, side: 'old' }), 'old')
+  const user = (sentAt?: number): NoteMessage => ({ id: 'm', author: 'user', body: 'x', at: 1, ...(sentAt ? { sentAt } : {}) })
+  assert.equal(neverSent({ ...n, messages: [user()] }), true)
+  assert.equal(neverSent({ ...n, messages: [user(2), user()] }), false)
+  assert.equal(neverSent({ ...n, messages: [{ ...user(), author: 'agent', sentAt: 2 } as NoteMessage] }), true)
 })

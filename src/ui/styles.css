@@ -2063,6 +2063,15 @@ input[type='radio']:focus-visible {
   text-align: left;
 }
 
+/* The review view the files are of, after the path: it shrinks before the path does. */
+.diff-title .diff-caption {
+  flex: 0 100 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* The body and the map of the file at its right edge. */
 .diff-main {
   flex: 1;
