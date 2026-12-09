@@ -122,7 +122,7 @@ async function run() {
   // Rows redraw on the next animation frame.
   await until(() => viewFile(hash(2)) && row(hash(2))?.classList.contains('selected'), 'a click shows and selects the commit')
   expect(isView(views().at(-1), 3, 2), 'the view runs from the first parent to the commit')
-  expect(summary().includes(`${short(hash(2))} «commit 2»`), 'Files names the commit: ' + summary())
+  expect(summary() === '1 file', 'Files says only how many files: ' + summary())
   expect(!wholeButton().hidden, 'Whole branch is offered in a view')
   // A narrow panel: the caption ellipsizes and never runs over the section's title.
   panel.style.width = '300px'
@@ -139,7 +139,7 @@ async function run() {
 
   // 2. Shift-click takes a run; Ctrl-click acts as a click.
   mouse(hash(3), { shiftKey: true })
-  await until(() => isView(views().at(-1), 4, 2) && summary().includes(`${short(hash(3))}…${short(hash(2))} · 2 commits`), 'shift-click shows a run')
+  await until(() => isView(views().at(-1), 4, 2) && viewFile(hash(2)), 'shift-click shows a run')
   await until(() => row(hash(3))?.classList.contains('selected') && row(hash(2))?.classList.contains('selected'), 'both commits of the run are selected')
   mouse(hash(1), { ctrlKey: true })
   await until(() => isView(views().at(-1), 2, 1) && viewFile(hash(1)), 'ctrl-click shows one commit')
@@ -169,7 +169,7 @@ async function run() {
   expect(passed().every((view) => isView(view, 6, 5)), 'only the view of the last commit reached loads')
   release()
   await pause(100)
-  expect(viewFile(hash(5)) && summary().includes(short(hash(5))), 'a late answer of a passed view must not replace the new one')
+  expect(viewFile(hash(5)) && isView(views().at(-1), 6, 5), 'a late answer of a passed view must not replace the new one')
 
   // 5. A row without parents keeps the view.
   count = views().length

@@ -1,4 +1,4 @@
-import type { ActionRequest, ActionResult, BackupDelete, BackupRequest, BranchAction, BranchActionResult, BranchRef, CommitDetails, CommitRow, LogFilter, HeadReview, PushPlan, PushRequest, RefsResult, RepoInfo, RepoResult, ResetCheck, RevealResult, ReviewNote, ReviewView, RewriteKind, SelectionFile, ViewRange, WorkspaceChoice } from '../shared/protocol.ts'
+import type { ActionRequest, ActionResult, BackupDelete, BackupRequest, BranchAction, BranchActionResult, BranchRef, CommitDetails, CommitRow, LogFilter, HeadReview, PushPlan, PushRequest, RefsResult, RepoInfo, RepoResult, ResetCheck, RevealResult, ReviewNote, ReviewView, RewriteKind, SelectionFile, WorkspaceChoice } from '../shared/protocol.ts'
 import { api, copyText, errorMessage, orca, timedOut } from './api.ts'
 import { backupBlock, suggestBackupName, type BackupBlock } from './backup.ts'
 import { lateResults } from './late.ts'
@@ -1371,14 +1371,6 @@ const sameView = (a?: ReviewView, b?: ReviewView) => a?.from === b?.from && a?.t
 /** The `{from, to}` a snapshot's files are of, for the worker; undefined for the whole branch. */
 const viewOf = (review: HeadReview | null): ReviewView | undefined => review?.view && { from: review.view.from, to: review.view.to }
 
-/** A view as the Files header names it: one commit with its subject, or the oldest…newest of a run. */
-function viewCaption(view: ViewRange): string {
-  const count = view.hashes.length
-  if (count > 1) return t('reviewViewRun', { first: shortHash(view.hashes[count - 1]), last: shortHash(view.to), commits: t('commitsCount', { count }) })
-  const subject = view.subject ?? rows[indexByHash.get(view.to) ?? -1]?.subject
-  return subject ? t('reviewViewCommit', { hash: shortHash(view.to), subject }) : shortHash(view.to)
-}
-
 /** Whole branch while a view is open, and the banner offering the commits the branch got since the view was picked. */
 function renderViewBar(): void {
   wholeButton.hidden = !reviewing || !reviewView
@@ -1613,7 +1605,7 @@ async function loadReviewFiles(refreshTab = true): Promise<void> {
     openFolders.clear()
     for (const path of dirPaths(fileTree)) if (!closed.includes(path)) openFolders.add(path)
     currentFile = oldPath ? selectionFiles.find((f) => f.path === oldPath || f.oldPath === oldPath)?.path ?? null : null
-    filesSection.setSummary(t('filesCount', { count: next.files.length }) + (next.view ? ' · ' + viewCaption(next.view) : ''))
+    filesSection.setSummary(t('filesCount', { count: next.files.length }))
     repoNotes = []
     reviewDrafts.clear()
     if (!selectionFiles.length) renderFilesNote(t('reviewNoChanges'))
