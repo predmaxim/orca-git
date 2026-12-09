@@ -29,6 +29,13 @@ test('markRange wraps text across token boundaries', () => {
   assert.equal((out.match(/<span/g) ?? []).length, (out.match(/<\/span>/g) ?? []).length)
 })
 
+test('markRange with edges names the first and last span of the range', () => {
+  const out = markRange('<span class="hljs-keyword">const</span> a = 1', 3, 9, 'note-mark', true)
+  assert.equal(out, '<span class="hljs-keyword">con<span class="note-mark note-mark-start">st</span></span><span class="note-mark note-mark-end"> a =</span> 1')
+  assert.equal(markRange('abc', 1, 2, 'note-mark', true), 'a<span class="note-mark note-mark-start note-mark-end">b</span>c')
+  assert.equal(markRange('abc', 1, 2, 'word'), 'a<span class="word">b</span>c')
+})
+
 test('markRange counts an entity as one character', () => {
   assert.equal(markRange('a &lt; b', 2, 3, 'word'), 'a <span class="word">&lt;</span> b')
 })

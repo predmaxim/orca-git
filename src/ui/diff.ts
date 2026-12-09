@@ -2,7 +2,7 @@ import type { DiffHunk, DiffLine, FileDiff, NoteSide, SelectionFile, ViewRange }
 import { api, errorMessage } from './api.ts'
 import { dialog } from './dialogs.ts'
 import { h, icon } from './dom.ts'
-import { changeBlocks, changedRange, splitRows, type ChangeKind } from './diffmodel.ts'
+import { changeBlocks, changedRange, hiddenBefore, splitRows, type ChangeKind } from './diffmodel.ts'
 import { fileIcon } from './fileicons.ts'
 import { shortHash, statusName } from './format.ts'
 import { t } from '../shared/i18n.ts'
@@ -29,8 +29,10 @@ export interface DiffOptions {
   index: number
   mode: DiffMode
   wholeFile: boolean
-  /** Called when the user switches layout or context, to remember it. */
-  onPrefs(mode: DiffMode, wholeFile: boolean): void
+  /** Long lines wrap; without it each half scrolls sideways on its own, as in WebStorm. */
+  wrap: boolean
+  /** Called when the user switches layout, context or wrapping, to remember it. */
+  onPrefs(mode: DiffMode, wholeFile: boolean, wrap: boolean): void
   /** The agent the notes were last sent to, and the call that remembers a new choice. */
   noteAgent?: string
   onNoteAgent(agent: string): void
@@ -86,22 +88,32 @@ function code(line: DiffLine | undefined, sides: Partial<Record<NoteSide, number
     if (n !== undefined && notes) marked = notes.mark(marked, side, n, line.text.length)
   }
   const el = h('div', { class: `d-code ${line.kind === '+' ? 'add' : line.kind === '-' ? 'del' : ''}`, 'data-old': sides.old, 'data-new': sides.new })
-  el.innerHTML = marked || '\u200b'
+  // The text in a box of its own: unwrapped, the box shifts sideways with its half's scroll bar while the number stays.
+  el.innerHTML = `<span class="cx">${marked || '\u200b'}</span>`
   return el
 }
 
 const num = (value: number | undefined, kind?: string) =>
   h('div', { class: `d-num ${kind === '+' ? 'add' : kind === '-' ? 'del' : ''}` }, value === undefined ? '' : String(value))
 
-const hunkRow = (hunk: DiffHunk) =>
-  h('div', { class: 'd-hunk' }, `@@ -${hunk.oldStart} +${hunk.newStart} @@`, hunk.section ? h('span', { class: 'section' }, hunk.section) : null)
+/** Where git left unchanged lines out, as WebStorm shows it: a click (or Enter) shows the whole file. */
+const foldRow = (count: number) =>
+  h('div', { class: 'd-fold', role: 'button', tabindex: '0', title: t('diffWholeFileTip') }, icon('unfold'), h('span', null, t('diffUnchangedLines', { count })))
 
 const lineSpan = (first: number, last: number) => (first === last ? `${first}` : `${first}–${last}`)
 const blockTitle = { added: 'overviewAdded', deleted: 'overviewDeleted', modified: 'overviewModified' } as const
 
 /** The single place that turns hunks into rows; the rows of notes follow the lines they end on. */
-function renderLines(diff: FileDiff, mode: DiffMode, notes: NotesView | null): { rows: HTMLElement[]; blocks: { first: HTMLElement; last: HTMLElement; kind: ChangeKind; title: string }[] } {
+function renderLines(diff: FileDiff, mode: DiffMode, notes: NotesView | null): { rows: HTMLElement[]; blocks: { first: HTMLElement; last: HTMLElement; kind: ChangeKind; title: string }[]; columns: Record<NoteSide, number> } {
   const ranges = wordRanges(diff.hunks)
+  // The widest line of each half in columns, tabs to the next stop of 4, for its scroll bar; unified has one half, `new`.
+  const columns = { old: 0, new: 0 }
+  const widen = (side: NoteSide, line: DiffLine | undefined) => {
+    if (!line) return
+    let width = 0
+    for (const ch of line.text) width = ch === '\t' ? width + 4 - (width % 4) : width + 1
+    columns[side] = Math.max(columns[side], width)
+  }
   const html = highlightHunks(diff.hunks, languageFor(diff.path))
   const rows: HTMLElement[] = []
   // What each row changes, and its line numbers for the title of its block.
@@ -115,9 +127,10 @@ function renderLines(diff: FileDiff, mode: DiffMode, notes: NotesView | null): {
       changed.push({ add, del })
     }
   }
-  for (const hunk of diff.hunks) {
-    if (diff.hunks.length > 1 || hunk.oldStart > 1 || hunk.newStart > 1) {
-      rows.push(hunkRow(hunk))
+  const hidden = hiddenBefore(diff.hunks)
+  for (const [i, hunk] of diff.hunks.entries()) {
+    if (hidden[i] > 0) {
+      rows.push(foldRow(hidden[i]))
       changed.push({ add: false, del: false })
     }
     if (mode === 'split') {
@@ -134,6 +147,8 @@ function renderLines(diff: FileDiff, mode: DiffMode, notes: NotesView | null): {
           )
         )
         changed.push({ add: right?.kind === '+', del: left?.kind === '-', old: left?.old, new: right?.new })
+        widen('old', left)
+        widen('new', right)
         after('old', left?.old)
         after('new', right?.new)
       }
@@ -141,6 +156,7 @@ function renderLines(diff: FileDiff, mode: DiffMode, notes: NotesView | null): {
       for (const line of hunk.lines) {
         rows.push(h('div', { class: `d-row${line.kind === ' ' ? '' : ' change'}` }, num(line.old, line.kind), num(line.new, line.kind), code(line, { old: line.old, new: line.new }, ranges, html, notes)))
         changed.push({ add: line.kind === '+', del: line.kind === '-', old: line.old, new: line.new })
+        widen('new', line)
         after('old', line.old)
         after('new', line.new)
       }
@@ -152,7 +168,7 @@ function renderLines(diff: FileDiff, mode: DiffMode, notes: NotesView | null): {
     const numbers = changed.slice(start, end + 1).flatMap((row) => row[side] ?? [])
     return { first: rows[start], last: rows[end], kind, title: t(blockTitle[kind], { lines: lineSpan(numbers[0], numbers[numbers.length - 1]) }) }
   })
-  return { rows, blocks }
+  return { rows, blocks, columns }
 }
 
 /** Fills the container with the hint shown while no file is open. */
@@ -166,6 +182,22 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
   let index = Math.max(0, Math.min(options.index, files.length - 1))
   let mode = options.mode
   let wholeFile = options.wholeFile
+  let wrap = Boolean(options.wrap)
+  /** How far each half is scrolled sideways: kept across a redraw (a note opened or saved), reset for another load. */
+  const sx: Record<NoteSide, number> = { old: 0, new: 0 }
+  /** Watches the type of the code (a font arriving, Orca's editor font or the palette changing) to size the scroll bars again. */
+  let resize: ResizeObserver | null = null
+  /** The half a press in the code started in, for scrolling it while a selection is dragged past its edge. */
+  let dragSide: NoteSide | null = null
+  /** The halves' sideways shift as rules of their own: changing one restyles that half's text only. */
+  const shift = h('style')
+  const applyShift = () => {
+    const at = (cells: string, side: NoteSide) => `${cells} { transform: translateX(${-sx[side]}px) }`
+    shift.textContent = [
+      at('.diff-lines.split:not(.wrap) .d-row > .d-code:nth-child(2) > .cx', 'old'),
+      at('.diff-lines.split:not(.wrap) .d-row > .d-code:nth-child(4) > .cx, .diff-lines.unified:not(.wrap) .d-row > .d-code > .cx', 'new')
+    ].join('\n')
+  }
   let diff: FileDiff | null = null
   let changes: HTMLElement[] = []
   let token = 0
@@ -175,8 +207,13 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
   let restore = options.scroll
 
   const title = h('div', { class: 'diff-title' })
-  const counter = h('span', { class: 'muted' })
-  const info = h('div', { class: 'diff-info mono muted' })
+  const counter = h('span', { class: 'files-count' })
+  /** The revisions the two halves show, over them, as in WebStorm. */
+  const revs = h('div', { class: 'diff-revs' })
+  /** How many blocks of changes the file shown has: what F7 goes through. */
+  const count = h('span', { class: 'diff-count' })
+  /** Unwrapped, a scroll bar per half under the code, kept at the bottom of the view. */
+  const bars = h('div', { class: 'diff-hbars' })
   const body = h('div', { class: 'diff-body', tabindex: '-1' })
   // Next to the body, not in it: render() replaces what the body holds.
   const overview = mountOverview(body)
@@ -201,7 +238,7 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
       }
       if (whole && !wholeFile) {
         wholeFile = true
-        onPrefs(mode, wholeFile)
+        onPrefs(mode, wholeFile, wrap)
       }
       if (ready) then()
       else
@@ -210,13 +247,15 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
         })
     }
   }) : null
-  const arrow = (name: 'left' | 'right', tip: string, run: () => void) => h('button', { class: 'tool', title: tip, 'aria-label': tip, onclick: run }, icon(name))
-  const prevFile = arrow('left', t('diffPrevFile'), () => go(index - 1))
-  const nextFile = arrow('right', t('diffNextFile'), () => go(index + 1))
-  const splitButton = h('button', { class: 'tool', title: withKey(t('diffSplitTip'), 'layout'), onclick: () => setMode('split') }, t('diffSplit'))
-  const unifiedButton = h('button', { class: 'tool', title: withKey(t('diffUnifiedTip'), 'layout'), onclick: () => setMode('unified') }, t('diffUnified'))
-  const wholeButton = h('button', { class: 'tool', title: withKey(t('diffWholeFileTip'), 'wholeFile'), onclick: () => setWhole(!wholeFile) }, t('diffWholeFile'))
-  const openButton = h('button', { class: 'tool', onclick: () => void openWorkingFile() }, t('diffGoToFile'))
+  // Icons, as WebStorm's diff draws them; the name and the key are in the tip and for screen readers.
+  const tool = (name: Parameters<typeof icon>[0], tip: string, run: () => void) => h('button', { class: 'tool icon-only', title: tip, 'aria-label': tip, onclick: run }, icon(name))
+  const prevFile = tool('left', t('diffPrevFile'), () => go(index - 1))
+  const nextFile = tool('right', t('diffNextFile'), () => go(index + 1))
+  const splitButton = tool('split', withKey(t('diffSplitTip'), 'layout'), () => setMode('split'))
+  const unifiedButton = tool('unified', withKey(t('diffUnifiedTip'), 'layout'), () => setMode('unified'))
+  const wrapButton = tool('wrap', t('diffWrapTip'), () => setWrap(!wrap))
+  const wholeButton = tool('unfold', withKey(t('diffWholeFileTip'), 'wholeFile'), () => setWhole(!wholeFile))
+  const openButton = tool('goToFile', t('diffGoToFile'), () => void openWorkingFile())
   // The view the files are of, as the panel's Files header names it: one commit with its subject, or the oldest…newest of a run.
   const range = options.view
   const caption = !range ? null
@@ -228,9 +267,8 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
     h(
       'div',
       { class: 'diff-header' },
-      // The arrow icon is hidden from screen readers: the label says the direction.
-      h('button', { class: 'tool', title: t('diffPrevChangeTip'), 'aria-label': t('diffPrevChangeTip'), onclick: () => jump(-1) }, icon('up'), h('span', null, t('diffChange'))),
-      h('button', { class: 'tool', title: t('diffNextChangeTip'), 'aria-label': t('diffNextChangeTip'), onclick: () => jump(1) }, icon('down'), h('span', null, t('diffChange'))),
+      tool('up', t('diffPrevChangeTip'), () => jump(-1)),
+      tool('down', t('diffNextChangeTip'), () => jump(1)),
       h('span', { class: 'sep' }),
       prevFile,
       counter,
@@ -238,12 +276,14 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
       h('span', { class: 'sep' }),
       title,
       h('div', { class: 'spacer' }),
+      count,
       h('div', { class: 'seg' }, splitButton, unifiedButton),
-      h('div', { class: 'diff-file-tools' }, wholeButton, openButton),
+      h('div', { class: 'diff-file-tools' }, wrapButton, wholeButton, openButton),
       // The review's own group, last: what the view shows first, then what to do with the notes.
       ...(notes ? [h('span', { class: 'sep' }), ...notes.buttons] : [])
     ),
-    info,
+    revs,
+    shift,
     draftHost,
     h('div', { class: 'diff-main' }, body, overview.el)
   )
@@ -260,21 +300,27 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
   }
 
   function syncHeader(): void {
-    splitButton.classList.toggle('on', mode === 'split')
-    unifiedButton.classList.toggle('on', mode === 'unified')
-    wholeButton.classList.toggle('on', wholeFile)
+    for (const [button, on] of [[splitButton, mode === 'split'], [unifiedButton, mode === 'unified'], [wrapButton, wrap], [wholeButton, wholeFile]] as const) {
+      button.classList.toggle('on', on)
+      button.setAttribute('aria-pressed', String(on))
+    }
     const file = files[index]
     openButton.disabled = !file
     if (!file) return
     const letter = file.status[0] ?? 'M'
     const path = file.oldPath && file.oldPath !== file.path ? `${file.oldPath} → ${file.path}` : file.path
+    const slash = file.path.lastIndexOf('/') + 1
     title.replaceChildren(
       h('span', { class: `status-letter st-${letter}`, title: statusName(letter) ?? file.status }, letter),
       fileIcon(file.path),
-      h('span', { class: 'path', title: path }, h('bdi', { dir: 'ltr' }, path)),
+      // The folder muted and the name in bold; a rename shows where the file was.
+      h('span', { class: 'path', title: path }, h('bdi', { dir: 'ltr' }, h('span', { class: 'dir' }, path.slice(0, path.length - file.path.length + slash)), h('b', null, file.path.slice(slash)))),
       ...(caption ? [h('span', { class: 'diff-caption muted', title: caption }, caption)] : [])
     )
-    info.textContent = `${file.from ? shortHash(file.from) : t('diffFromEmpty')}..${shortHash(file.to)}  ${path}`
+    const rev = (hash: string | null, where: string) =>
+      h('div', { class: 'diff-rev', title: hash ?? '' }, icon('lock'), h('span', { class: 'hash' }, hash ? shortHash(hash) : t('diffFromEmpty')), h('bdi', { class: 'path', dir: 'ltr' }, where))
+    // An added file has no old version, a deleted one no new version: that half says so.
+    revs.replaceChildren(rev(letter === 'A' ? null : file.from, file.oldPath ?? file.path), rev(letter === 'D' ? null : file.to, file.path))
     counter.textContent = t('diffFileCounter', { index: index + 1, count: files.length })
     prevFile.disabled = index === 0
     nextFile.disabled = index === files.length - 1
@@ -283,10 +329,11 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
   function render(): void {
     if (!diff) return
     const digits = String(Math.max(0, ...diff.hunks.map((x) => Math.max(x.oldStart, x.newStart) + x.lines.length))).length
-    const lines = h('div', { class: `diff-lines ${mode}`, style: `--num-w: ${digits + 2}ch` })
+    const lines = h('div', { class: `diff-lines ${mode}${wrap ? ' wrap' : ''}`, style: `--num-w: ${digits + 2}ch` })
     // Also for a file without rows: the notes go by the file shown (the This file group of the send menu).
     notes?.attach(lines, diff, files[index], mode)
     const note = (text: string) => h('div', { class: 'diff-note muted' }, text)
+    count.textContent = ''
     if (diff.binary) {
       body.replaceChildren(note(t('diffBinary')))
       changes = []
@@ -302,8 +349,49 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
     const rendered = renderLines(diff, mode, notes)
     changes = rendered.blocks.map((block) => block.first)
     lines.append(...rendered.rows)
-    body.replaceChildren(...(diff.truncated ? [note(t('diffTruncated'))] : []), lines)
+    body.replaceChildren(...(diff.truncated ? [note(t('diffTruncated'))] : []), lines, ...(wrap ? [] : [bars]))
+    count.textContent = t('diffChangesCount', { count: changes.length })
+    if (!wrap) sizeBars(lines, rendered.columns)
     overview.set(wholeFile ? [...rendered.blocks.map(({ first, last, kind, title }) => ({ from: first, to: last, kind, title })), ...noteMarks(lines)] : [])
+  }
+
+  /**
+   * A scroll bar under each half of `lines` that shifts that half's text sideways; the line numbers stay. Each is as wide as
+   * the half's widest line (`columns` times the width of a character of the code's font) and the cell's padding, so it scrolls
+   * exactly as far as the text overflows. shortcut: a wide character (CJK, emoji) counts as one column; measure such lines
+   * when they show up in diffs.
+   */
+  function sizeBars(lines: HTMLElement, columns: Record<NoteSide, number>): void {
+    const probe = h('span', { class: 'cx-probe', 'aria-hidden': 'true' }, '0'.repeat(100))
+    lines.append(probe)
+    const fills: [NoteSide, HTMLElement, HTMLElement][] = []
+    const bar = (side: NoteSide) => {
+      const fill = h('div', { class: 'hbar-fill' })
+      const el = h('div', { class: 'hbar', dataset: { side } }, fill)
+      el.addEventListener('scroll', () => {
+        sx[side] = el.scrollLeft
+        applyShift()
+      }, { passive: true })
+      fills.push([side, el, fill])
+      return el
+    }
+    bars.className = `diff-hbars ${mode}`
+    bars.style.setProperty('--num-w', lines.style.getPropertyValue('--num-w'))
+    bars.replaceChildren(...(mode === 'split' ? [h('span'), bar('old'), h('span'), bar('new')] : [h('span'), h('span'), bar('new')]))
+    const measure = () => {
+      const advance = probe.getBoundingClientRect().width / 100
+      for (const [side, el, fill] of fills) {
+        fill.style.width = `${Math.ceil(columns[side] * advance) + 20}px`
+        el.scrollLeft = sx[side]
+        sx[side] = el.scrollLeft
+      }
+      applyShift()
+    }
+    resize?.disconnect()
+    // The probe takes the code's font: it changes size when the font arrives or Orca's editor font or the palette changes.
+    resize = new ResizeObserver(measure)
+    resize.observe(probe)
+    measure()
   }
 
   /** The marks of the notes shown, from the row of their first line to the row of their last; a note without its rows here has none. */
@@ -321,6 +409,9 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
   function clear(): number {
     syncHeader()
     diff = null
+    count.textContent = ''
+    sx.old = sx.new = 0
+    applyShift()
     body.replaceChildren(h('div', { class: 'diff-note muted' }, t('diffLoading')))
     overview.set([])
     return ++token
@@ -382,15 +473,24 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
   function setMode(next: DiffMode): void {
     if (next === mode) return
     mode = next
-    onPrefs(mode, wholeFile)
+    onPrefs(mode, wholeFile, wrap)
     syncHeader()
     render()
   }
 
   function setWhole(next: boolean): void {
     wholeFile = next
-    onPrefs(mode, wholeFile)
+    onPrefs(mode, wholeFile, wrap)
     void load()
+  }
+
+  function setWrap(next: boolean): void {
+    wrap = next
+    onPrefs(mode, wholeFile, wrap)
+    syncHeader()
+    const top = body.scrollTop
+    render()
+    body.scrollTop = top
   }
 
   /** Scrolls the next or previous block of changes to just below the top of the view. */
@@ -429,6 +529,45 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
   addEventListener('blur', settle)
   container.replaceChildren(view)
   body.addEventListener('scroll', () => diff && options.onScroll(body.scrollTop, index, wholeFile), { passive: true })
+  // A fold row stands for the lines git left out: it shows the whole file.
+  body.addEventListener('click', (event) => (event.target as Element).closest?.('.d-fold') && setWhole(true))
+  body.addEventListener('keydown', (event) => {
+    if ((event.key !== 'Enter' && event.key !== ' ') || !(event.target as Element).closest?.('.d-fold')) return
+    event.preventDefault()
+    setWhole(true)
+  })
+  /** The half of the code a pointer event is over; null over a scroll bar or a note's card, which scroll on their own. */
+  const sideAt = (target: EventTarget | null): NoteSide | null => {
+    const cell = (target as Element | null)?.closest?.('.d-row:not(.d-notes) > *')
+    if (!cell?.parentElement) return null
+    return mode === 'split' && Array.prototype.indexOf.call(cell.parentElement.children, cell) < 2 ? 'old' : 'new'
+  }
+  const barOf = (side: NoteSide | null) => (side ? bars.querySelector<HTMLElement>(`.hbar[data-side="${side}"]`) : null)
+  /** Scrolls a half sideways; kept at once, as a redraw may come before the bar's scroll event. */
+  const scrollHalf = (side: NoteSide, bar: HTMLElement, dx: number) => {
+    bar.scrollLeft += dx
+    sx[side] = bar.scrollLeft
+  }
+  // Unwrapped: a sideways gesture, or Shift with the wheel, over a half scrolls that half; the vertical wheel stays the view's.
+  body.addEventListener('wheel', (event) => {
+    if (wrap || !diff) return
+    const dx = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.shiftKey ? event.deltaY : 0
+    const side = dx ? sideAt(event.target) : null
+    const bar = barOf(side)
+    if (!side || !bar || bar.scrollWidth <= bar.clientWidth) return
+    scrollHalf(side, bar, dx)
+    event.preventDefault()
+  }, { passive: false })
+  // A selection dragged past the edge of its half scrolls it, as an editor does.
+  // shortcut: it scrolls while the pointer moves out there, not while it is held still; add a timer if that is missed.
+  body.addEventListener('mousedown', (event) => (dragSide = wrap ? null : sideAt(event.target)))
+  body.addEventListener('mousemove', (event) => {
+    const bar = event.buttons === 1 ? barOf(dragSide) : null
+    if (!dragSide || !bar) return
+    const { left, right } = bar.getBoundingClientRect()
+    if (event.clientX > right - 8) scrollHalf(dragSide, bar, 16)
+    else if (event.clientX < left + 8) scrollHalf(dragSide, bar, -16)
+  })
   const shown = load()
   if (options.list) void notes?.openList()
   else void notes?.load()
@@ -448,6 +587,7 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
       removeEventListener('blur', settle)
       notes?.dispose()
       overview.dispose()
+      resize?.disconnect()
     }
   }
 }

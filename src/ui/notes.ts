@@ -332,7 +332,8 @@ export function mountNotes(options: {
   let lastAgent = options.agent
 
   const count = h('span', { class: 'review-count' })
-  const button = h('button', { class: 'tool review-btn', title: t('notesButtonTip'), onclick: () => void openList() }, icon('note'), h('span', null, t('notesButton')), count)
+  // An icon and the count, as the Diff tab's other tools; the name is in the tip and the label.
+  const button = h('button', { class: 'tool review-btn', title: t('notesButtonTip'), onclick: () => void openList() }, icon('noteText'), count)
   // A press would drop the selection the button is for.
   const addButton = h(
     'button',
@@ -1323,7 +1324,7 @@ export function mountNotes(options: {
       const draft = editor && !editor.detached && !editor.id && files[editor.file] === file && editor.anchor.blob === blobOf(side) ? [editor.anchor] : []
       for (const n of [...shown, ...draft]) {
         const range = coveredRange({ ...n, side: placedSide(n) }, side, line, length)
-        if (range) html = markRange(html, range[0], range[1], 'note-mark')
+        if (range) html = markRange(html, range[0], range[1], 'note-mark', true)
       }
       return html
     },
