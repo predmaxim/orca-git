@@ -219,9 +219,11 @@ input[type='radio'] {
   display: none;
 }
 
+/* Review on: the green of the branch's own commits (the push count's), as the bar on each of them in Commits. */
 .review-toggle[aria-pressed="true"] {
-  color: var(--primary-fg);
-  background: var(--primary);
+  color: var(--git-outgoing);
+  background: color-mix(in srgb, var(--git-outgoing) 18%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--git-outgoing) 55%, transparent);
 }
 
 .toolbar.filters {
@@ -795,10 +797,16 @@ input[type='radio'] {
   box-shadow: inset 0 0 0 1px var(--ring);
 }
 
-/* The commits a review view shows: the theme's focus frame over the highlight of the branch's commits. */
-.row.in-view {
-  outline: 1px solid var(--ring);
-  outline-offset: -1px;
+/* The commits a review covers: a bar the height of the row at its left edge; rows flush, so a run reads as one bar. */
+.row.in-review::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--git-outgoing);
+  pointer-events: none;
 }
 
 .row.dim .text,

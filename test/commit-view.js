@@ -120,17 +120,19 @@ async function run() {
   // 1. A click on a branch commit shows it, from its first parent.
   mouse(hash(2))
   // Rows redraw on the next animation frame.
-  await until(() => viewFile(hash(2)) && row(hash(2))?.classList.contains('in-view'), 'a click shows and frames the commit')
+  await until(() => viewFile(hash(2)) && row(hash(2))?.classList.contains('selected'), 'a click shows and selects the commit')
   expect(isView(views().at(-1), 3, 2), 'the view runs from the first parent to the commit')
   expect(summary().includes(`${short(hash(2))} «commit 2»`), 'Files names the commit: ' + summary())
   expect(!wholeButton().hidden, 'Whole branch is offered in a view')
-  expect(row(hash(2)).classList.contains('in-view') && row(hash(2)).getAttribute('aria-selected') === 'true', 'the commit of the view is framed')
-  expect(!row(hash(1)).classList.contains('in-view') && row(hash(1)).classList.contains('selected'), 'another branch commit keeps the branch highlight only')
+  expect(row(hash(2)).classList.contains('in-review') && row(hash(2)).getAttribute('aria-selected') === 'true', 'the commit of the view is selected and keeps its bar')
+  expect(!row(hash(1)).classList.contains('selected') && row(hash(1)).classList.contains('in-review'), 'another branch commit keeps the bar only')
+  expect(!row(hash(10))?.classList.contains('in-review'), 'a commit below the branch has no bar')
+  expect(getComputedStyle(row(hash(1)), '::before').width === '3px', 'the bar is drawn at the left edge')
 
   // 2. Shift-click takes a run; Ctrl-click acts as a click.
   mouse(hash(3), { shiftKey: true })
   await until(() => isView(views().at(-1), 4, 2) && summary().includes(`${short(hash(3))}…${short(hash(2))} · 2 commits`), 'shift-click shows a run')
-  await until(() => row(hash(3))?.classList.contains('in-view') && row(hash(2))?.classList.contains('in-view'), 'both commits of the run are framed')
+  await until(() => row(hash(3))?.classList.contains('selected') && row(hash(2))?.classList.contains('selected'), 'both commits of the run are selected')
   mouse(hash(1), { ctrlKey: true })
   await until(() => isView(views().at(-1), 2, 1) && viewFile(hash(1)), 'ctrl-click shows one commit')
 
@@ -220,7 +222,7 @@ async function run() {
   key('keydown', 'Escape')
   await until(() => file('src/all.ts') && wholeButton().hidden, 'Esc shows the whole branch')
   expect(calls.findLast(([name]) => name === 'review.snapshot')[1].view === undefined && refreshes().at(-1).view === null, 'Esc asks for the whole branch')
-  await until(() => !$('.row.in-view'), 'no frame in the whole branch')
+  await until(() => !$('.row.selected') && $('.row.in-review'), 'the whole branch selects nothing and keeps the bars')
   mouse(hash(2))
   await until(() => viewFile(hash(2)), 'a view again')
   wholeButton().click()

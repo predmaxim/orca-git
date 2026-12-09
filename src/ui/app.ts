@@ -446,11 +446,11 @@ function rowElement(index: number): HTMLElement {
   return h(
     'div',
     {
-      class: `row ${narrow ? 'two' : 'columns'}${(reviewing ? reviewHashes : selected).has(commit.hash) ? ' selected' : ''}${reviewing && viewHashes.has(commit.hash) ? ' in-view' : ''}${dim ? ' dim' : ''}${isHead ? ' head' : ''}${index === Math.max(cursor, 0) ? ' cursor' : ''}`,
+      class: `row ${narrow ? 'two' : 'columns'}${(reviewing ? viewHashes : selected).has(commit.hash) ? ' selected' : ''}${reviewing && reviewHashes.has(commit.hash) ? ' in-review' : ''}${dim ? ' dim' : ''}${isHead ? ' head' : ''}${index === Math.max(cursor, 0) ? ' cursor' : ''}`,
       style: `top:${rowTop(index)}px`,
       dataset: { index: String(index) },
       role: 'row',
-      // In review every branch commit is highlighted; the ones the files are of are the selection.
+      // In review the branch's commits carry a bar; the ones the files are of are the selection, as in the journal.
       'aria-selected': String((reviewing ? viewHashes : selected).has(commit.hash))
     },
     subject,
