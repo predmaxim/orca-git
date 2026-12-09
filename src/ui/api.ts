@@ -120,6 +120,8 @@ export const api = {
   /** `note`: the id of a note the tab scrolls to once it shows the file. */
   openDiff: (root: string, hashes: string[], file: SelectionFile, note?: string): Promise<{ ok: boolean; reason?: string }> =>
     call('diff.open', { root, hashes, path: file.path, to: file.to, note }),
+  openWorkingFile: (root: string, path: string): Promise<{ ok: true } | { ok: false; reason: string }> =>
+    call('diff.openFile', { root, path }),
   focusDiff: (root: string): Promise<{ ok: boolean; reason?: string }> => call('diff.focus', { root }),
   diffState: (root: string): Promise<DiffTabState | null> => call('diff.state', { root }),
   diffIndex: (root: string, index: number, open?: string): Promise<{ ok: boolean }> => call('diff.index', { root, index, open }),

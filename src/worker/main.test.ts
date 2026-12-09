@@ -257,6 +257,61 @@ test('opening a file shows it in the Diff tab of the workspace that holds its re
   }
 })
 
+test('opens the current diff file and shows Explorer in the workspace that contains it', async () => {
+  const root = fixture()
+  try {
+    const sibling = join(root, 'test')
+    mkdirSync(sibling)
+    const folder = join(root, 'src')
+    mkdirSync(folder)
+    writeFileSync(join(folder, 'file with spaces.txt'), 'working copy')
+    const h = host(root, {}, {
+      'workspace.open': { opened: true },
+      'commands.run': { ran: true },
+      'workspace.list': {
+        workspaces: [
+          { id: 'wt-sibling', kind: 'folder', name: 'test', path: sibling, branch: null, hostId: null },
+          { id: 'wt-folder', kind: 'folder', name: 'src', path: folder, branch: null, hostId: null }
+        ],
+        truncated: false
+      }
+    })
+    const worker = await mountWorker(main, { host: h })
+    assert.deepEqual(await worker.request('diff.openFile', { root, path: 'src/file with spaces.txt' }), { ok: true })
+    assert.deepEqual(h.calls.filter(({ method }) => ['editor.open', 'workspace.open', 'commands.run'].includes(method)), [
+      { method: 'editor.open', params: { workspaceId: 'wt-folder', path: 'file with spaces.txt' } },
+      { method: 'workspace.open', params: { workspaceId: 'wt-folder' } },
+      { method: 'commands.run', params: { action: 'sidebar.explorer.toggle' } }
+    ])
+    await worker.deactivate()
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }
+})
+
+test('opening the current diff file refuses missing files and paths outside the workspace folder', async () => {
+  const root = fixture()
+  try {
+    const folder = join(root, 'src')
+    mkdirSync(folder)
+    const h = host(root, {}, {
+      'workspace.list': {
+        workspaces: [{ id: 'wt-folder', kind: 'folder', name: 'src', path: folder, branch: null, hostId: null }],
+        truncated: false
+      }
+    })
+    const worker = await mountWorker(main, { host: h })
+    for (const path of ['src/missing.txt', 'three.txt']) {
+      assert.equal((await worker.request('diff.openFile', { root, path })).ok, false)
+    }
+    assert.deepEqual(h.callsOf('editor.open'), [])
+    assert.deepEqual(h.callsOf('commands.run'), [])
+    await worker.deactivate()
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }
+})
+
 test('a Diff tab that fails to open leaves no state for a later one to show', async () => {
   const root = fixture()
   try {

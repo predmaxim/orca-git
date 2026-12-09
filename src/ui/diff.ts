@@ -1,5 +1,6 @@
 import type { DiffHunk, DiffLine, FileDiff, NoteSide, SelectionFile } from '../shared/protocol.ts'
 import { api, errorMessage } from './api.ts'
+import { dialog } from './dialogs.ts'
 import { h, icon } from './dom.ts'
 import { changeBlocks, changedRange, splitRows, type ChangeKind } from './diffmodel.ts'
 import { fileIcon } from './fileicons.ts'
@@ -212,6 +213,7 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
   const splitButton = h('button', { class: 'tool', title: withKey(t('diffSplitTip'), 'layout'), onclick: () => setMode('split') }, t('diffSplit'))
   const unifiedButton = h('button', { class: 'tool', title: withKey(t('diffUnifiedTip'), 'layout'), onclick: () => setMode('unified') }, t('diffUnified'))
   const wholeButton = h('button', { class: 'tool', title: withKey(t('diffWholeFileTip'), 'wholeFile'), onclick: () => setWhole(!wholeFile) }, t('diffWholeFile'))
+  const openButton = h('button', { class: 'tool', onclick: () => void openWorkingFile() }, t('diffGoToFile'))
   const view = h(
     'div',
     { class: 'diff-view' },
@@ -229,7 +231,7 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
       title,
       h('div', { class: 'spacer' }),
       h('div', { class: 'seg' }, splitButton, unifiedButton),
-      wholeButton,
+      h('div', { class: 'diff-file-tools' }, wholeButton, openButton),
       // The review's own group, last: what the view shows first, then what to do with the notes.
       ...(notes ? [h('span', { class: 'sep' }), ...notes.buttons] : [])
     ),
@@ -238,11 +240,23 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
     h('div', { class: 'diff-main' }, body, overview.el)
   )
 
+  async function openWorkingFile(): Promise<void> {
+    const file = files[index]
+    if (!file) return
+    try {
+      const result = await api.openWorkingFile(root, file.path)
+      if (!result.ok) throw new Error(result.reason)
+    } catch (error) {
+      await dialog({ title: t('diffGoToFile'), body: [errorMessage(error)], buttons: [{ label: t('ok'), value: true }] })
+    }
+  }
+
   function syncHeader(): void {
     splitButton.classList.toggle('on', mode === 'split')
     unifiedButton.classList.toggle('on', mode === 'unified')
     wholeButton.classList.toggle('on', wholeFile)
     const file = files[index]
+    openButton.disabled = !file
     if (!file) return
     const letter = file.status[0] ?? 'M'
     const path = file.oldPath && file.oldPath !== file.path ? `${file.oldPath} → ${file.path}` : file.path

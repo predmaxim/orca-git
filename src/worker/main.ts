@@ -1,13 +1,13 @@
 import { randomBytes } from 'node:crypto'
 import { appendFileSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { OrcaWorkerApi, PanelRequestContext } from 'orca/worker'
 import { pickLocale, setLocale, t } from '../shared/i18n.ts'
 import type { ActionResult, DiffTabState, HeadReview, NoteImage, NoteResult, RepoResult, RevealResult, ReviewNote, SelectionFile } from '../shared/protocol.ts'
 import { draftCoordinates, MAX_DRAFTS, MAX_IMAGES, noteFileIndex, PLACE_FILES, stateOf, unsentOf, waitingFor } from '../shared/notes.ts'
 import { answerImages, attachImage, checkImages, dropImages, putImage, readImage, sweepImages } from './images.ts'
 import { checkRewrite, runAction } from './actions.ts'
-import { checkBackup, checkReset, deleteBackup, runGuarded } from './backup.ts'
+import { checkBackup, checkReset, deleteBackup, realFile, runGuarded } from './backup.ts'
 import { checkRebaseOnto, fetchAll, runBranchAction } from './branchActions.ts'
 import { DIFF_ANCHOR, fitWindow, workspaceFor } from './diffTab.ts'
 import { buildFileTree, orderedFiles } from '../shared/filetree.ts'
@@ -602,6 +602,23 @@ export default function activate(orca: OrcaWorkerApi): void {
     inDiffOrder(root, () => syncReviewTab(root, { expected: { head, from, branch } })))
 
   handle('diff.open', openDiff)
+
+  handle('diff.openFile', async ({ root, path }) => {
+    if (typeof root !== 'string' || typeof path !== 'string' || !path || isAbsolute(path)) {
+      return { ok: false, reason: t('diffFileUnavailable') }
+    }
+    const target = resolve(root, path)
+    const file = relative(root, target).split(sep).join('/')
+    if (!file || isAbsolute(file) || file.split('/').some((part) => part === '..' || part.toLowerCase() === '.git') || !realFile(root, file)) {
+      return { ok: false, reason: t('diffFileUnavailable') }
+    }
+    const workspace = await workspaceFor(orca, root, await gitPath(), target)
+    if (!workspace) return { ok: false, reason: t('diffFileUnavailable') }
+    await orca.host.call('editor.open', { workspaceId: workspace.id, path: relative(workspace.path, target).split(sep).join('/') })
+    await orca.host.call('workspace.open', { workspaceId: workspace.id })
+    await orca.host.call('commands.run', { action: 'sidebar.explorer.toggle' })
+    return { ok: true }
+  })
 
   handle('diff.focus', focusDiff)
 

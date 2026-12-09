@@ -435,6 +435,8 @@ declare module 'orca' {
     'push.run': { input: { root: string; push: PushRequest; id?: string }; output: PushResult }
     /** Opens the Diff tab on the file `path` changed by commit `to` in the selection `hashes`; the worker lists the files. `note`: the id of a note the tab scrolls to once; anything but 12 hex is ignored. */
     'diff.open': { input: { root: string; hashes: string[]; path: string; to: string; note?: string }; output: { ok: boolean; reason?: string } }
+    /** Opens the working copy of the file shown in the Diff tab. */
+    'diff.openFile': { input: { root: string; path: string }; output: { ok: true } | { ok: false; reason: string } }
     /** Brings forward the Diff tab `diff.open` showed for `root`, without reloading it; `ok: false` if none was shown. */
     'diff.focus': { input: { root: string }; output: { ok: boolean; reason?: string } }
     'diff.state': { input: { root: string }; output: DiffTabState | null }

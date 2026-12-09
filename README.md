@@ -90,6 +90,10 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   worker answers, then opens where it was scrolled to (same opening, file and Whole file; cards of notes that come in
   after it above that place push it down), and a note being written comes back in its editor with its text and
   images. Drafts retain their text and attachments across file changes and updates to HEAD.
+  **Go to file** (**Перейти к файлу**), beside **Whole file**, opens the displayed file's working
+  copy in Orca's editor and opens the built-in Explorer with the file selected. The Explorer's root
+  and name filter can limit which files it reveals. The plugin reports the file as unavailable if it
+  is missing from the workspace or reached through a symbolic link.
   The Discussions and drafts button in Files also opens the review when the final diff is empty.
 - **Review notes** in the Diff tab: select text and press **Note** or `Ctrl+Shift+A`.
   Enter saves the note, Shift+Enter adds a line and Esc cancels. The selection stays on the side of the diff where it started. The worker keeps the original side, file content, quoted range and discussion ID.

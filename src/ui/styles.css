@@ -2000,6 +2000,11 @@ input[type='radio']:focus-visible {
   flex-wrap: wrap;
 }
 
+.diff-file-tools {
+  display: flex;
+  gap: 4px;
+}
+
 .diff-header .spacer {
   flex: 1;
 }

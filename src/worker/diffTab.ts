@@ -1,3 +1,4 @@
+import { isAbsolute, relative, sep } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { SelectionFile } from '../shared/protocol.ts'
 import { isLocal, toplevel, type ListedWorkspace } from './repo.ts'
@@ -5,12 +6,16 @@ import { isLocal, toplevel, type ListedWorkspace } from './repo.ts'
 /** The file the Diff tab is opened on: Orca shows the plugin's custom editor for its extension. */
 export const DIFF_ANCHOR = '.orca-git-log.gitdiff'
 
-/** The local workspace whose repository top level is `root`, or null when no workspace holds it. */
-export async function workspaceFor(orca: OrcaWorkerApi, root: string, gitPath: string): Promise<ListedWorkspace | null> {
+/** A local workspace in `root` that can open `file` when specified, or null when none can. */
+export async function workspaceFor(orca: OrcaWorkerApi, root: string, gitPath: string, file?: string): Promise<ListedWorkspace | null> {
   const { workspaces } = (await orca.host.call('workspace.list', {})) as { workspaces: ListedWorkspace[] }
   // A workspace at the root itself is the usual case: checking it first saves a git process per other workspace.
   const atRoot = (workspace: ListedWorkspace) => Number(workspace.path.replace(/[\\/]+$/, '') === root)
   for (const workspace of workspaces.filter(isLocal).sort((a, b) => atRoot(b) - atRoot(a))) {
+    if (file) {
+      const path = relative(workspace.path, file)
+      if (path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path)) continue
+    }
     if ((await toplevel(workspace.path, gitPath)) === root) return workspace
   }
   return null
