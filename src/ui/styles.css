@@ -2301,32 +2301,24 @@ input[type='radio']:focus-visible {
   overflow-wrap: anywhere;
 }
 
-/* Unwrapped, as in WebStorm: each half's text shifts sideways with its own scroll bar (--sx-old, --sx-new set by diff.ts). */
+/* Unwrapped, as in WebStorm: each half's text shifts sideways with its own scroll bar; diff.ts writes the shift of each half
+   into a style rule of its own, so a scroll restyles only that half's text, not the whole view. */
 .diff-lines:not(.wrap) .d-code {
   white-space: pre;
   overflow: hidden;
 }
 
-.diff-lines.split .d-row > .d-code:nth-child(2) {
-  --sx: var(--sx-old, 0);
-}
-
-.diff-lines.split .d-row > .d-code:nth-child(4),
-.diff-lines.unified .d-row > .d-code {
-  --sx: var(--sx-new, 0);
-}
-
 .diff-lines:not(.wrap) .d-code > .cx {
   display: inline-block;
   vertical-align: top;
-  transform: translateX(calc(var(--sx, 0) * -1px));
 }
 
 /* A row off screen is not laid out until it comes near: a sideways scroll then restyles only what shows, even in a file of
    10,000 lines. Unwrapped code rows are one line tall; the rows of notes are left out, their height varies. */
 .diff-lines:not(.wrap) .d-row:not(.d-notes) {
   content-visibility: auto;
-  contain-intrinsic-block-size: auto 21px;
+  /* One line of the code's own height until laid out: 21 px in WebStorm's type, Orca's editor line in its own. */
+  contain-intrinsic-block-size: auto 1lh;
 }
 
 /* A hundred characters in the code's font, for the width of a character (the scroll bars' length). */

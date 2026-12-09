@@ -189,6 +189,15 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
   let resize: ResizeObserver | null = null
   /** The half a press in the code started in, for scrolling it while a selection is dragged past its edge. */
   let dragSide: NoteSide | null = null
+  /** The halves' sideways shift as rules of their own: changing one restyles that half's text only. */
+  const shift = h('style')
+  const applyShift = () => {
+    const at = (cells: string, side: NoteSide) => `${cells} { transform: translateX(${-sx[side]}px) }`
+    shift.textContent = [
+      at('.diff-lines.split:not(.wrap) .d-row > .d-code:nth-child(2) > .cx', 'old'),
+      at('.diff-lines.split:not(.wrap) .d-row > .d-code:nth-child(4) > .cx, .diff-lines.unified:not(.wrap) .d-row > .d-code > .cx', 'new')
+    ].join('\n')
+  }
   let diff: FileDiff | null = null
   let changes: HTMLElement[] = []
   let token = 0
@@ -274,6 +283,7 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
       ...(notes ? [h('span', { class: 'sep' }), ...notes.buttons] : [])
     ),
     revs,
+    shift,
     draftHost,
     h('div', { class: 'diff-main' }, body, overview.el)
   )
@@ -360,7 +370,7 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
       const el = h('div', { class: 'hbar', dataset: { side } }, fill)
       el.addEventListener('scroll', () => {
         sx[side] = el.scrollLeft
-        lines.style.setProperty(`--sx-${side}`, String(el.scrollLeft))
+        applyShift()
       }, { passive: true })
       fills.push([side, el, fill])
       return el
@@ -373,7 +383,9 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
       for (const [side, el, fill] of fills) {
         fill.style.width = `${Math.ceil(columns[side] * advance) + 20}px`
         el.scrollLeft = sx[side]
+        sx[side] = el.scrollLeft
       }
+      applyShift()
     }
     resize?.disconnect()
     // The probe takes the code's font: it changes size when the font arrives or Orca's editor font or the palette changes.
@@ -399,6 +411,7 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
     diff = null
     count.textContent = ''
     sx.old = sx.new = 0
+    applyShift()
     body.replaceChildren(h('div', { class: 'diff-note muted' }, t('diffLoading')))
     overview.set([])
     return ++token

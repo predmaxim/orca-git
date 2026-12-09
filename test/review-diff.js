@@ -166,7 +166,8 @@ async function run() {
   expect(newBar.scrollWidth > newBar.clientWidth, 'the long new line overflows its half')
   newBar.scrollLeft = 120
   newBar.dispatchEvent(new Event('scroll'))
-  expect(lines.style.getPropertyValue('--sx-new') === '120' && !lines.style.getPropertyValue('--sx-old'), 'scrolling one half leaves the other: ' + lines.getAttribute('style'))
+  const shiftOf = (column) => getComputedStyle(box.querySelector(`.d-row:not(.d-notes) > .d-code:nth-child(${column}) > .cx`)).transform
+  expect(shiftOf(4) === 'matrix(1, 0, 0, 1, -120, 0)' && shiftOf(2) === 'matrix(1, 0, 0, 1, 0, 0)', 'scrolling one half leaves the other: ' + shiftOf(2) + ' / ' + shiftOf(4))
   // A sideways wheel over a half's code scrolls that half; over a scroll bar it is left to the bar.
   const oldBar = box.querySelector('.hbar[data-side="old"]')
   oldBar.dispatchEvent(new WheelEvent('wheel', { deltaX: 50, bubbles: true, cancelable: true }))
@@ -176,7 +177,7 @@ async function run() {
   // A redraw keeps where the halves were scrolled (a note opened or saved redraws the same way).
   header.querySelector('.tool[aria-label^="Show the changes in one column"]').click()
   await frame()
-  expect(box.querySelector('.hbar[data-side="new"]').scrollLeft === 150 && box.querySelector('.diff-lines').style.getPropertyValue('--sx-new') === '150', 'a redraw keeps the scroll')
+  expect(box.querySelector('.hbar[data-side="new"]').scrollLeft === 150 && shiftOf(3) === 'matrix(1, 0, 0, 1, -150, 0)', 'a redraw keeps the scroll: ' + shiftOf(3))
   header.querySelector('.tool[aria-label^="Show the two versions side by side"]').click()
   await frame()
   const wrapButton = [...header.querySelectorAll('.tool')].find(b => b.getAttribute('aria-label') === 'Wrap long lines')
