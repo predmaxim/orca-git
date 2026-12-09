@@ -124,6 +124,13 @@ async function run() {
   expect(isView(views().at(-1), 3, 2), 'the view runs from the first parent to the commit')
   expect(summary().includes(`${short(hash(2))} «commit 2»`), 'Files names the commit: ' + summary())
   expect(!wholeButton().hidden, 'Whole branch is offered in a view')
+  // A narrow panel: the caption ellipsizes and never runs over the section's title.
+  panel.style.width = '300px'
+  await pause(100)
+  const filesHead = (s) => $(`.col-section[data-section="files"] .sec-head ${s}`).getBoundingClientRect()
+  expect(filesHead('.sec-title').right <= filesHead('.sec-summary').left && filesHead('.sec-summary').width > 0, 'the Files caption stays clear of its title')
+  panel.style.width = '800px'
+  await pause(100)
   expect(row(hash(2)).classList.contains('in-review') && row(hash(2)).getAttribute('aria-selected') === 'true', 'the commit of the view is selected and keeps its bar')
   expect(!row(hash(1)).classList.contains('selected') && row(hash(1)).classList.contains('in-review'), 'another branch commit keeps the bar only')
   expect(!row(hash(10))?.classList.contains('in-review'), 'a commit below the branch has no bar')

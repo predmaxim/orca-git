@@ -532,12 +532,12 @@ input[type='radio'] {
   white-space: nowrap;
 }
 
-/* Orca's section label: 11px, semibold, uppercase, spaced, muted. */
+/* Orca's section label: 11px, semibold, uppercase, spaced, muted. It keeps its width: a long summary beside it ellipsizes instead. */
 .sec-toggle {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 6px;
-  min-width: 0;
   height: 24px;
   padding: 0 6px 0 2px;
   border: 0;
