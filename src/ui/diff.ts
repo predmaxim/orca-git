@@ -104,8 +104,16 @@ const lineSpan = (first: number, last: number) => (first === last ? `${first}` :
 const blockTitle = { added: 'overviewAdded', deleted: 'overviewDeleted', modified: 'overviewModified' } as const
 
 /** The single place that turns hunks into rows; the rows of notes follow the lines they end on. */
-function renderLines(diff: FileDiff, mode: DiffMode, notes: NotesView | null): { rows: HTMLElement[]; blocks: { first: HTMLElement; last: HTMLElement; kind: ChangeKind; title: string }[] } {
+function renderLines(diff: FileDiff, mode: DiffMode, notes: NotesView | null): { rows: HTMLElement[]; blocks: { first: HTMLElement; last: HTMLElement; kind: ChangeKind; title: string }[]; columns: Record<NoteSide, number> } {
   const ranges = wordRanges(diff.hunks)
+  // The widest line of each half in columns, tabs to the next stop of 4, for its scroll bar; unified has one half, `new`.
+  const columns = { old: 0, new: 0 }
+  const widen = (side: NoteSide, line: DiffLine | undefined) => {
+    if (!line) return
+    let width = 0
+    for (const ch of line.text) width = ch === '\t' ? width + 4 - (width % 4) : width + 1
+    columns[side] = Math.max(columns[side], width)
+  }
   const html = highlightHunks(diff.hunks, languageFor(diff.path))
   const rows: HTMLElement[] = []
   // What each row changes, and its line numbers for the title of its block.
@@ -139,6 +147,8 @@ function renderLines(diff: FileDiff, mode: DiffMode, notes: NotesView | null): {
           )
         )
         changed.push({ add: right?.kind === '+', del: left?.kind === '-', old: left?.old, new: right?.new })
+        widen('old', left)
+        widen('new', right)
         after('old', left?.old)
         after('new', right?.new)
       }
@@ -146,6 +156,7 @@ function renderLines(diff: FileDiff, mode: DiffMode, notes: NotesView | null): {
       for (const line of hunk.lines) {
         rows.push(h('div', { class: `d-row${line.kind === ' ' ? '' : ' change'}` }, num(line.old, line.kind), num(line.new, line.kind), code(line, { old: line.old, new: line.new }, ranges, html, notes)))
         changed.push({ add: line.kind === '+', del: line.kind === '-', old: line.old, new: line.new })
+        widen('new', line)
         after('old', line.old)
         after('new', line.new)
       }
@@ -157,7 +168,7 @@ function renderLines(diff: FileDiff, mode: DiffMode, notes: NotesView | null): {
     const numbers = changed.slice(start, end + 1).flatMap((row) => row[side] ?? [])
     return { first: rows[start], last: rows[end], kind, title: t(blockTitle[kind], { lines: lineSpan(numbers[0], numbers[numbers.length - 1]) }) }
   })
-  return { rows, blocks }
+  return { rows, blocks, columns }
 }
 
 /** Fills the container with the hint shown while no file is open. */
@@ -172,6 +183,12 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
   let mode = options.mode
   let wholeFile = options.wholeFile
   let wrap = Boolean(options.wrap)
+  /** How far each half is scrolled sideways: kept across a redraw (a note opened or saved), reset for another load. */
+  const sx: Record<NoteSide, number> = { old: 0, new: 0 }
+  /** Watches the type of the code (a font arriving, Orca's editor font or the palette changing) to size the scroll bars again. */
+  let resize: ResizeObserver | null = null
+  /** The half a press in the code started in, for scrolling it while a selection is dragged past its edge. */
+  let dragSide: NoteSide | null = null
   let diff: FileDiff | null = null
   let changes: HTMLElement[] = []
   let token = 0
@@ -292,7 +309,8 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
     )
     const rev = (hash: string | null, where: string) =>
       h('div', { class: 'diff-rev', title: hash ?? '' }, icon('lock'), h('span', { class: 'hash' }, hash ? shortHash(hash) : t('diffFromEmpty')), h('bdi', { class: 'path', dir: 'ltr' }, where))
-    revs.replaceChildren(rev(file.from, file.oldPath ?? file.path), rev(file.to, file.path))
+    // An added file has no old version, a deleted one no new version: that half says so.
+    revs.replaceChildren(rev(letter === 'A' ? null : file.from, file.oldPath ?? file.path), rev(letter === 'D' ? null : file.to, file.path))
     counter.textContent = t('diffFileCounter', { index: index + 1, count: files.length })
     prevFile.disabled = index === 0
     nextFile.disabled = index === files.length - 1
@@ -323,30 +341,45 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
     lines.append(...rendered.rows)
     body.replaceChildren(...(diff.truncated ? [note(t('diffTruncated'))] : []), lines, ...(wrap ? [] : [bars]))
     count.textContent = t('diffChangesCount', { count: changes.length })
-    if (!wrap) sizeBars(lines)
+    if (!wrap) sizeBars(lines, rendered.columns)
     overview.set(wholeFile ? [...rendered.blocks.map(({ first, last, kind, title }) => ({ from: first, to: last, kind, title })), ...noteMarks(lines)] : [])
   }
 
-  /** A scroll bar under each half of `lines` that shifts that half's text sideways; the line numbers stay. */
-  function sizeBars(lines: HTMLElement): void {
-    const bar = (side: NoteSide, column: number) => {
+  /**
+   * A scroll bar under each half of `lines` that shifts that half's text sideways; the line numbers stay. Each is as wide as
+   * the half's widest line (`columns` times the width of a character of the code's font) and the cell's padding, so it scrolls
+   * exactly as far as the text overflows. shortcut: a wide character (CJK, emoji) counts as one column; measure such lines
+   * when they show up in diffs.
+   */
+  function sizeBars(lines: HTMLElement, columns: Record<NoteSide, number>): void {
+    const probe = h('span', { class: 'cx-probe', 'aria-hidden': 'true' }, '0'.repeat(100))
+    lines.append(probe)
+    const fills: [NoteSide, HTMLElement, HTMLElement][] = []
+    const bar = (side: NoteSide) => {
       const fill = h('div', { class: 'hbar-fill' })
       const el = h('div', { class: 'hbar', dataset: { side } }, fill)
-      // As wide as the widest line of the half and the cell's padding: the bar then scrolls exactly as far as the text overflows.
-      const measure = () => {
-        let widest = 0
-        for (const text of lines.querySelectorAll<HTMLElement>(`.d-row > .d-code:nth-child(${column}) > .cx`)) widest = Math.max(widest, text.offsetWidth)
-        fill.style.width = `${widest + 20}px`
-      }
-      measure()
-      // JetBrains Mono can arrive after the first layout and change the widths.
-      void document.fonts?.ready.then(measure)
-      el.addEventListener('scroll', () => lines.style.setProperty(`--sx-${side}`, String(el.scrollLeft)), { passive: true })
+      el.addEventListener('scroll', () => {
+        sx[side] = el.scrollLeft
+        lines.style.setProperty(`--sx-${side}`, String(el.scrollLeft))
+      }, { passive: true })
+      fills.push([side, el, fill])
       return el
     }
     bars.className = `diff-hbars ${mode}`
     bars.style.setProperty('--num-w', lines.style.getPropertyValue('--num-w'))
-    bars.replaceChildren(...(mode === 'split' ? [h('span'), bar('old', 2), h('span'), bar('new', 4)] : [h('span'), h('span'), bar('new', 3)]))
+    bars.replaceChildren(...(mode === 'split' ? [h('span'), bar('old'), h('span'), bar('new')] : [h('span'), h('span'), bar('new')]))
+    const measure = () => {
+      const advance = probe.getBoundingClientRect().width / 100
+      for (const [side, el, fill] of fills) {
+        fill.style.width = `${Math.ceil(columns[side] * advance) + 20}px`
+        el.scrollLeft = sx[side]
+      }
+    }
+    resize?.disconnect()
+    // The probe takes the code's font: it changes size when the font arrives or Orca's editor font or the palette changes.
+    resize = new ResizeObserver(measure)
+    resize.observe(probe)
+    measure()
   }
 
   /** The marks of the notes shown, from the row of their first line to the row of their last; a note without its rows here has none. */
@@ -365,6 +398,7 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
     syncHeader()
     diff = null
     count.textContent = ''
+    sx.old = sx.new = 0
     body.replaceChildren(h('div', { class: 'diff-note muted' }, t('diffLoading')))
     overview.set([])
     return ++token
@@ -489,19 +523,38 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
     event.preventDefault()
     setWhole(true)
   })
+  /** The half of the code a pointer event is over; null over a scroll bar or a note's card, which scroll on their own. */
+  const sideAt = (target: EventTarget | null): NoteSide | null => {
+    const cell = (target as Element | null)?.closest?.('.d-row:not(.d-notes) > *')
+    if (!cell?.parentElement) return null
+    return mode === 'split' && Array.prototype.indexOf.call(cell.parentElement.children, cell) < 2 ? 'old' : 'new'
+  }
+  const barOf = (side: NoteSide | null) => (side ? bars.querySelector<HTMLElement>(`.hbar[data-side="${side}"]`) : null)
+  /** Scrolls a half sideways; kept at once, as a redraw may come before the bar's scroll event. */
+  const scrollHalf = (side: NoteSide, bar: HTMLElement, dx: number) => {
+    bar.scrollLeft += dx
+    sx[side] = bar.scrollLeft
+  }
   // Unwrapped: a sideways gesture, or Shift with the wheel, over a half scrolls that half; the vertical wheel stays the view's.
   body.addEventListener('wheel', (event) => {
     if (wrap || !diff) return
     const dx = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.shiftKey ? event.deltaY : 0
-    if (!dx) return
-    const cell = (event.target as Element).closest?.('.d-row > *')
-    const column = cell?.parentElement ? Array.prototype.indexOf.call(cell.parentElement.children, cell) + 1 : 0
-    const side = mode === 'split' && column >= 1 && column <= 2 ? 'old' : 'new'
-    const bar = bars.querySelector<HTMLElement>(`.hbar[data-side="${side}"]`)
-    if (!bar || bar.scrollWidth <= bar.clientWidth) return
-    bar.scrollLeft += dx
+    const side = dx ? sideAt(event.target) : null
+    const bar = barOf(side)
+    if (!side || !bar || bar.scrollWidth <= bar.clientWidth) return
+    scrollHalf(side, bar, dx)
     event.preventDefault()
   }, { passive: false })
+  // A selection dragged past the edge of its half scrolls it, as an editor does.
+  // shortcut: it scrolls while the pointer moves out there, not while it is held still; add a timer if that is missed.
+  body.addEventListener('mousedown', (event) => (dragSide = wrap ? null : sideAt(event.target)))
+  body.addEventListener('mousemove', (event) => {
+    const bar = event.buttons === 1 ? barOf(dragSide) : null
+    if (!dragSide || !bar) return
+    const { left, right } = bar.getBoundingClientRect()
+    if (event.clientX > right - 8) scrollHalf(dragSide, bar, 16)
+    else if (event.clientX < left + 8) scrollHalf(dragSide, bar, -16)
+  })
   const shown = load()
   if (options.list) void notes?.openList()
   else void notes?.load()
@@ -521,6 +574,7 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
       removeEventListener('blur', settle)
       notes?.dispose()
       overview.dispose()
+      resize?.disconnect()
     }
   }
 }

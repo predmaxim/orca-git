@@ -86,10 +86,10 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   changes, ‹ / › the files with "1/12 files", Side by side and Unified, **Wrap long lines**, **Whole file**,
   **Go to file**), the file's folder muted and its name in bold, "N changes" (the blocks F7 goes through),
   then the review's notes count and **To agent**; under it, the revision of each half with a lock, its short
-  hash and path. Where git left unchanged lines out, a row says "N unchanged lines" instead of a
+  hash and path ("empty" for the side an added or deleted file does not have). Where git left unchanged lines out, a row says "N unchanged lines" instead of a
   `@@ -a +b @@` header; a click (or Enter) on it shows the whole file. Long lines do not wrap: each half
   scrolls sideways on its own, with its scroll bar at the bottom, a sideways gesture or Shift with the wheel
-  over it, while the line numbers stay; **Wrap long lines** wraps them instead, and the choice is kept like
+  over it, or a selection dragged past its edge, while the line numbers stay; **Wrap long lines** wraps them instead, and the choice is kept like
   Side by side and Whole file. Side by side or unified, with changed words highlighted and syntax
   highlighting for 24 languages, in the colors the **Diff colors** setting picks. **WebStorm** (the
   default): WebStorm 2026.2's Islands Dark and Islands Light, the editor background included, gray
@@ -576,7 +576,7 @@ The diff is highlighted with [highlight.js](https://highlightjs.org) 11.12.0 (BS
 
 Review notes and the agent's answers are markdown, read with the lexer of [marked](https://marked.js.org) 18.2.0 (MIT): the one file `lib/marked.esm.js` byte for byte in `src/vendor/marked/` (license next to it). Only the lexer is used; `src/ui/markdown.ts` turns its tokens into DOM nodes, never into HTML.
 
-Interface icons are [Lucide](https://lucide.dev) (ISC), the bodies of 35 icons from `lucide-static` 0.469.0 inlined in `src/ui/dom.ts` with the license notice.
+Interface icons are [Lucide](https://lucide.dev) (ISC), the bodies of 47 icons from `lucide-static` 0.469.0 inlined in `src/ui/dom.ts` with the license notice.
 
 The commit list uses [Inter 4.1](https://github.com/rsms/inter/releases/tag/v4.1) (SIL Open Font License), bundled with its license in `src/vendor/inter/`.
 

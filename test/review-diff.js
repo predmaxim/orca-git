@@ -167,6 +167,18 @@ async function run() {
   newBar.scrollLeft = 120
   newBar.dispatchEvent(new Event('scroll'))
   expect(lines.style.getPropertyValue('--sx-new') === '120' && !lines.style.getPropertyValue('--sx-old'), 'scrolling one half leaves the other: ' + lines.getAttribute('style'))
+  // A sideways wheel over a half's code scrolls that half; over a scroll bar it is left to the bar.
+  const oldBar = box.querySelector('.hbar[data-side="old"]')
+  oldBar.dispatchEvent(new WheelEvent('wheel', { deltaX: 50, bubbles: true, cancelable: true }))
+  expect(newBar.scrollLeft === 120, 'a wheel over the old bar leaves the new half alone')
+  box.querySelector('.d-row:not(.d-notes) > .d-code:nth-child(4)').dispatchEvent(new WheelEvent('wheel', { deltaX: 30, bubbles: true, cancelable: true }))
+  expect(newBar.scrollLeft === 150, 'a wheel over the new code scrolls the new half: ' + newBar.scrollLeft)
+  // A redraw keeps where the halves were scrolled (a note opened or saved redraws the same way).
+  header.querySelector('.tool[aria-label^="Show the changes in one column"]').click()
+  await frame()
+  expect(box.querySelector('.hbar[data-side="new"]').scrollLeft === 150 && box.querySelector('.diff-lines').style.getPropertyValue('--sx-new') === '150', 'a redraw keeps the scroll')
+  header.querySelector('.tool[aria-label^="Show the two versions side by side"]').click()
+  await frame()
   const wrapButton = [...header.querySelectorAll('.tool')].find(b => b.getAttribute('aria-label') === 'Wrap long lines')
   wrapButton.click()
   await frame()
@@ -176,6 +188,12 @@ async function run() {
   await frame()
   expect(JSON.stringify(prefs.at(-1)) === JSON.stringify(['split', true, true]) && calls.some(([n, i]) => n==='range.diff' && i.root==='/ws' && i.wholeFile===true), 'a click on a fold shows the whole file')
   ws.dispose()
+  // An added file has no old version: its half says so.
+  const added = mountDiff(box, {...options, root:'/added', files:[file], wrap:false})
+  await frame()
+  await frame()
+  expect(box.querySelector('.diff-rev .hash')?.textContent === 'empty', 'the old half of an added file is empty: ' + box.querySelector('.diff-rev .hash')?.textContent)
+  added.dispose()
   // A note's text: one outline across the spans highlighting cuts it into.
   const marked = mountDiff(box, {...options, review:true, branch:'topic', head:file.to})
   await frame()
