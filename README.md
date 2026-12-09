@@ -67,9 +67,9 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   **One commit or a run** in Review: click a commit of the branch in Commits to review only its changes
   (from its first parent, a merge commit too), or Shift+click another one for the run between them;
   Ctrl+click acts as a click. ↑ / ↓ (with Shift: the run) move the view like a click; a held arrow loads
-  the view of the commit it stops on when the key comes up. While Review is on, its button is green and each
-  commit of the branch carries a green bar at its left edge; the commits of the view are selected as in the
-  journal, and the whole branch selects none. The Files header and the Diff tab name the view (`e5f6a7b «Fix parser»`, or
+  the view of the commit it stops on when the key comes up. While Review is on, its button is red, each commit
+  of the branch carries a thin red mark in a column of its own before the graph, and Commits says "N in review";
+  the commits of the view are selected as in the journal, and the whole branch selects none. The Files header and the Diff tab name the view (`e5f6a7b «Fix parser»`, or
   `c3d4e5f…e5f6a7b · 3 commits` for a run); **Whole branch** beside it, or Esc in Commits, goes back. A
   commit below the branch (its base) only shows its details. The view stays put while the agent commits:
   a banner in Files says "New commit 9a8b7c6 «Refactor»" (or "New commits: 3"), and **Show** opens the

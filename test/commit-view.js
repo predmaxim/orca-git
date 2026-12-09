@@ -127,7 +127,8 @@ async function run() {
   expect(row(hash(2)).classList.contains('in-review') && row(hash(2)).getAttribute('aria-selected') === 'true', 'the commit of the view is selected and keeps its bar')
   expect(!row(hash(1)).classList.contains('selected') && row(hash(1)).classList.contains('in-review'), 'another branch commit keeps the bar only')
   expect(!row(hash(10))?.classList.contains('in-review'), 'a commit below the branch has no bar')
-  expect(getComputedStyle(row(hash(1)), '::before').width === '3px', 'the bar is drawn at the left edge')
+  expect(getComputedStyle(row(hash(1)), '::before').width === '2px' && getComputedStyle(row(hash(1))).paddingLeft === '7px', 'the mark has a column of its own before the graph')
+  expect($('.col-section[data-section="commits"] .sec-summary').textContent === '6 in review', 'Commits counts the review, not a selection: ' + $('.col-section[data-section="commits"] .sec-summary').textContent)
 
   // 2. Shift-click takes a run; Ctrl-click acts as a click.
   mouse(hash(3), { shiftKey: true })

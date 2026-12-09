@@ -1535,6 +1535,8 @@ function setModeLayout(active: boolean): void {
   }
   reviewButton.setAttribute('aria-pressed', String(active))
   reviewButton.title = t('reviewModeButton')
+  // The review's commits carry a mark in a column of its own before the graph.
+  viewport.classList.toggle('reviewing', active)
   discussionsButton.hidden = !active
   renderViewBar()
 }
@@ -1727,7 +1729,7 @@ let reloadDetails = () => {}
 function updateDetails(): void {
   const hashes = selectedHashes()
   const count = reviewing ? reviewHashes.size : selected.size
-  column.section('commits').setSummary(count ? t('selectedCount', { count }) : '')
+  column.section('commits').setSummary(count ? t(reviewing ? 'reviewCommitsCount' : 'selectedCount', { count }) : '')
   column.section('details').setSummary(hashes.length ? t('commitsCount', { count: hashes.length }) : '')
   detailsStale = activeSections().collapsed.details
   if (detailsStale) return

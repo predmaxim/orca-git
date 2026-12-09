@@ -219,11 +219,11 @@ input[type='radio'] {
   display: none;
 }
 
-/* Review on: the green of the branch's own commits (the push count's), as the bar on each of them in Commits. */
+/* Review on: the review's red (the user's choice, 2026-12-09), as the mark on each of its commits in Commits. */
 .review-toggle[aria-pressed="true"] {
-  color: var(--git-outgoing);
-  background: color-mix(in srgb, var(--git-outgoing) 18%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--git-outgoing) 55%, transparent);
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 55%, transparent);
 }
 
 .toolbar.filters {
@@ -797,15 +797,20 @@ input[type='radio'] {
   box-shadow: inset 0 0 0 1px var(--ring);
 }
 
-/* The commits a review covers: a bar the height of the row at its left edge; rows flush, so a run reads as one bar. */
+/* The commits a review covers: a short mark per row in a column of its own before the graph, so it never reads as a branch line. */
+.viewport.reviewing .row {
+  padding-left: 7px;
+}
+
 .row.in-review::before {
   content: "";
   position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 3px;
-  background: var(--git-outgoing);
+  left: 2px;
+  top: 3px;
+  bottom: 3px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--danger);
   pointer-events: none;
 }
 
