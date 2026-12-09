@@ -114,10 +114,12 @@ export function highlightLines(lines: string[], language: string | null): string
 }
 
 /** Wraps the characters `[start, end)` of the line's text (an entity counts as one) in `<span class="cls">`, splitting tokens at the edges. */
-export function markRange(html: string, start: number, end: number, cls: string): string {
+export function markRange(html: string, start: number, end: number, cls: string, edges = false): string {
   let out = ''
   let pos = 0
   let open = false
+  /** Where each span of the range starts in `out`, for `edges`. */
+  const opened: number[] = []
   const close = () => {
     if (open) out += '</span>'
     open = false
@@ -130,6 +132,7 @@ export function markRange(html: string, start: number, end: number, cls: string)
     }
     const inside = pos >= start && pos < end
     if (inside && !open) {
+      opened.push(out.length)
       out += `<span class="${cls}">`
       open = true
     } else if (!inside) close()
@@ -137,5 +140,15 @@ export function markRange(html: string, start: number, end: number, cls: string)
     pos++
   }
   close()
+  if (!edges || !opened.length) return out
+  // `edges`: the first span of the range also carries `<cls>-start` and the last `<cls>-end`, so one outline can run across the
+  // spans highlighting cuts the range into. Patched from the end: an earlier index stays valid.
+  const tag = `<span class="${cls}">`
+  const first = opened[0]
+  const last = opened[opened.length - 1]
+  for (const at of last === first ? [first] : [last, first]) {
+    const name = `${cls}${at === first ? ` ${cls}-start` : ''}${at === last ? ` ${cls}-end` : ''}`
+    out = out.slice(0, at) + `<span class="${name}">` + out.slice(at + tag.length)
+  }
   return out
 }

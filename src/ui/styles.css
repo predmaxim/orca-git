@@ -2014,14 +2014,34 @@ input[type='radio']:focus-visible {
   color: var(--fg);
 }
 
+/* WebStorm's diff toolbar: one row of 26 px icon tools; the name and the key of each are in its tip. */
 .diff-header {
   display: flex;
   align-items: center;
-  gap: 4px;
-  min-height: 40px;
-  padding: 6px 8px;
+  gap: 2px;
+  min-height: 36px;
+  padding: 4px 8px;
   border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
+}
+
+.diff-header .tool.icon-only {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  justify-content: center;
+}
+
+.diff-header .files-count,
+.diff-header .diff-count {
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--muted-fg);
+  white-space: nowrap;
+}
+
+.diff-header .diff-count {
+  margin-right: 4px;
 }
 
 .diff-file-tools {
@@ -2054,6 +2074,11 @@ input[type='radio']:focus-visible {
   border-radius: var(--radius-xs);
 }
 
+.seg .tool.icon-only {
+  width: 24px;
+  height: 22px;
+}
+
 .seg .tool:hover {
   background: transparent;
   color: var(--fg);
@@ -2065,13 +2090,43 @@ input[type='radio']:focus-visible {
   box-shadow: 0 1px 2px rgb(0 0 0 / 10%);
 }
 
-.diff-info {
-  padding: 3px 12px;
+/* The revision each half shows, over it, as WebStorm labels them: a lock, the short hash and the path. */
+.diff-revs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  padding: 3px 10px 4px;
   border-bottom: 1px solid var(--border);
+  font-size: 11px;
+}
+
+.diff-revs:empty {
+  display: none;
+}
+
+.diff-rev {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.diff-rev .icon {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  color: var(--muted-fg);
+}
+
+.diff-rev .hash {
+  font-family: var(--font-code);
+}
+
+.diff-rev .path {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
+  color: var(--muted-fg);
 }
 
 .diff-title {
@@ -2083,13 +2138,21 @@ input[type='radio']:focus-visible {
 }
 
 .diff-title .path {
-  font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   /* The ellipsis goes on the left; the path inside is an LTR <bdi>, so its leading dot stays first. */
   direction: rtl;
   text-align: left;
+}
+
+/* The folder muted, the name in bold. */
+.diff-title .path .dir {
+  color: var(--muted-fg);
+}
+
+.diff-title .path b {
+  font-weight: 600;
 }
 
 /* The review view the files are of, after the path: it shrinks before the path does. */
@@ -2168,15 +2231,33 @@ input[type='radio']:focus-visible {
   color: var(--danger);
 }
 
+/* WebStorm's editor font, bundled: JetBrains Mono 2.304 (OFL), the two faces the code uses. */
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../vendor/jetbrains-mono/JetBrainsMono-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../vendor/jetbrains-mono/JetBrainsMono-Italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+
+/* WebStorm's colors come with its type: JetBrains Mono 13 px, and its line height 1.2 of the font's height (1.32 em) is 21 px. */
 .diff-lines {
-  font: 13px/1.5 var(--font-code);
+  font: 13px/21px "JetBrains Mono", var(--font-code);
   letter-spacing: 0;
   tab-size: 4;
   min-width: min-content;
 }
 
 /* Orca's colors come with Orca's editor font, which diff-app.ts reads from Orca. */
-:root:not([data-diff-colors='webstorm']) .diff-lines {
+:root[data-diff-colors='orca'] .diff-lines {
   font-family: var(--editor-font, var(--font-code));
   font-size: var(--editor-size, 13px);
   font-weight: var(--editor-weight, normal);
@@ -2213,8 +2294,58 @@ input[type='radio']:focus-visible {
 
 .diff-lines .d-code {
   padding: 0 10px;
+}
+
+.diff-lines.wrap .d-code {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* Unwrapped, as in WebStorm: each half's text shifts sideways with its own scroll bar (--sx-old, --sx-new set by diff.ts). */
+.diff-lines:not(.wrap) .d-code {
+  white-space: pre;
+  overflow: hidden;
+}
+
+.diff-lines.split .d-row > .d-code:nth-child(2) {
+  --sx: var(--sx-old, 0);
+}
+
+.diff-lines.split .d-row > .d-code:nth-child(4),
+.diff-lines.unified .d-row > .d-code {
+  --sx: var(--sx-new, 0);
+}
+
+.diff-lines:not(.wrap) .d-code > .cx {
+  display: inline-block;
+  vertical-align: top;
+  transform: translateX(calc(var(--sx, 0) * -1px));
+}
+
+/* The halves' scroll bars, under their code and kept at the bottom of the view; 1 px tall until a half overflows. */
+.diff-hbars {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: grid;
+}
+
+.diff-hbars.split {
+  grid-template-columns: var(--num-w) minmax(0, 1fr) var(--num-w) minmax(0, 1fr);
+}
+
+.diff-hbars.unified {
+  grid-template-columns: var(--num-w) var(--num-w) minmax(0, 1fr);
+}
+
+.diff-hbars .hbar {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+.diff-hbars .hbar-fill {
+  height: 1px;
 }
 
 .diff-lines.split .d-code:nth-child(2) {
@@ -2241,6 +2372,11 @@ input[type='radio']:focus-visible {
   background: repeating-linear-gradient(135deg, transparent 0 4px, var(--code-empty) 4px 5px);
 }
 
+/* WebStorm leaves the side without the lines empty. */
+:root[data-diff-colors='webstorm'] .diff-lines .d-code.d-empty {
+  background: none;
+}
+
 .diff-lines .add .word {
   background: var(--word-add);
   border-radius: 2px;
@@ -2251,25 +2387,61 @@ input[type='radio']:focus-visible {
   border-radius: 2px;
 }
 
-.diff-lines .d-hunk {
-  padding: 2px 10px;
+/* Unchanged lines git left out, as WebStorm folds them: a row of the code's height; a click shows the whole file. */
+.diff-lines .d-fold {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  font: 12px/21px var(--font-ui);
   color: var(--muted-fg);
   background: var(--code-hunk);
-  border-block: 1px solid var(--border);
+  cursor: pointer;
   user-select: none;
 }
 
-.diff-lines .d-hunk .section {
-  margin-left: 12px;
+.diff-lines .d-fold:hover {
   color: var(--code-fg);
-  opacity: 0.75;
+}
+
+.diff-lines .d-fold:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: -1px;
+}
+
+.diff-lines .d-fold .icon {
+  width: 13px;
+  height: 13px;
 }
 
 /* ---------- Review notes (notes.ts) ---------- */
 
+/* A note's text: a thin outline over a light fill, which holds on green and gray changed lines alike (the user's choice,
+   2026-12-09). Highlighting cuts the range into spans: all draw the top and bottom, the first and last the sides. */
 .diff-lines .note-mark {
-  background: color-mix(in srgb, var(--state-wait) 28%, transparent);
-  border-radius: 2px;
+  --mark: var(--state-wait);
+  background: color-mix(in srgb, var(--mark) 14%, transparent);
+  box-shadow: inset 0 1px var(--mark), inset 0 -1px var(--mark);
+}
+
+:root.light .diff-lines .note-mark {
+  --mark: color-mix(in srgb, var(--state-wait) 75%, black);
+}
+
+.diff-lines .note-mark.note-mark-start {
+  border-top-left-radius: 3px;
+  border-bottom-left-radius: 3px;
+  box-shadow: inset 0 1px var(--mark), inset 0 -1px var(--mark), inset 1px 0 var(--mark);
+}
+
+.diff-lines .note-mark.note-mark-end {
+  border-top-right-radius: 3px;
+  border-bottom-right-radius: 3px;
+  box-shadow: inset 0 1px var(--mark), inset 0 -1px var(--mark), inset -1px 0 var(--mark);
+}
+
+.diff-lines .note-mark.note-mark-start.note-mark-end {
+  box-shadow: inset 0 0 0 1px var(--mark);
 }
 
 /* While a selection is made, data-pick names its side: the other side and the cards stay out of it. */

@@ -18,6 +18,8 @@ async function run() {
   window.orca = {locale:'en', host:{has:()=>false}, plugin:{request:async(name,input) => {
     calls.push([name,input])
     if (name==='range.diff' && input.path==='b.txt') return {path:'b.txt',hunks:[{oldStart:1,newStart:1,section:'',text:' a\n b\n-c\n+C\n d\n e'}]}
+    // The WebStorm look: a hunk below line 1 (a fold above it) with a line longer than its half.
+    if (name==='range.diff' && input.path==='w.txt') return {path:'w.txt',hunks:[{oldStart:10,newStart:10,section:'fn',text:' keep\n-old line\n+new line '+'x'.repeat(400)+'\n keep too'}]}
     if (name==='range.diff') return {path:file.path,hunks:[{oldStart:0,newStart:1,section:'',text:'+x'}]}
     if (name==='notes.review' && input.view) return {notes:viewNotes,legacy:[]}
     // notes.open shows the outdated note in its original context: no labels of a view there.
@@ -139,6 +141,48 @@ async function run() {
   const source = box.querySelector('.d-note[data-id="src"]')
   expect(source && !source.textContent.includes('changed in') && !source.textContent.includes('Outdated'), 'the original context of a note shows no labels of a view')
   hist.dispose()
+  // The Diff tab after WebStorm: icon tools, revision labels, a fold for the lines git left out, no wrap with a scroll bar per half.
+  // The layout needs the stylesheet, which the checks above do without.
+  const css = document.createElement('link')
+  css.rel = 'stylesheet'
+  css.href = '/src/ui/styles.css'
+  await new Promise((done) => { css.onload = done; document.head.append(css) })
+  box.style.cssText = 'width:900px;height:500px;display:flex;flex-direction:column'
+  const prefs = []
+  const wfile = {path:'w.txt', status:'M', from:'1'.repeat(40), to:'2'.repeat(40), oldBlob:'3'.repeat(40), newBlob:'4'.repeat(40)}
+  calls.length = 0
+  const ws = mountDiff(box, {...options, root:'/ws', mode:'split', wrap:false, files:[wfile], onPrefs:(...args) => prefs.push(args)})
+  await frame()
+  await frame()
+  const header = box.querySelector('.diff-header')
+  expect([...header.querySelectorAll('.tool')].every(b => b.classList.contains('icon-only') && b.getAttribute('aria-label') && !b.textContent.trim()), 'the toolbar is icons with labels')
+  expect(header.querySelector('.files-count').textContent === '1/1 file' && header.querySelector('.diff-count').textContent === '1 change', 'files and changes are counted in words: ' + header.querySelector('.diff-count').textContent)
+  expect(!box.querySelector('.diff-info') && box.querySelector('.diff-revs').textContent.includes('11111111') && box.querySelector('.diff-revs').textContent.includes('22222222'), 'revision labels replace the hash line')
+  const fold = box.querySelector('.d-fold')
+  expect(fold?.textContent === '9 unchanged lines' && !box.querySelector('.d-hunk'), 'a fold stands for the lines git left out')
+  const lines = box.querySelector('.diff-lines')
+  expect(!lines.classList.contains('wrap') && box.querySelectorAll('.diff-hbars .hbar').length === 2, 'no wrap by default, a scroll bar per half')
+  const newBar = box.querySelector('.hbar[data-side="new"]')
+  expect(newBar.scrollWidth > newBar.clientWidth, 'the long new line overflows its half')
+  newBar.scrollLeft = 120
+  newBar.dispatchEvent(new Event('scroll'))
+  expect(lines.style.getPropertyValue('--sx-new') === '120' && !lines.style.getPropertyValue('--sx-old'), 'scrolling one half leaves the other: ' + lines.getAttribute('style'))
+  const wrapButton = [...header.querySelectorAll('.tool')].find(b => b.getAttribute('aria-label') === 'Wrap long lines')
+  wrapButton.click()
+  await frame()
+  expect(box.querySelector('.diff-lines').classList.contains('wrap') && !box.querySelector('.diff-hbars .hbar') && wrapButton.getAttribute('aria-pressed') === 'true', 'the wrap button wraps')
+  expect(JSON.stringify(prefs.at(-1)) === JSON.stringify(['split', false, true]), 'wrapping is remembered: ' + JSON.stringify(prefs.at(-1)))
+  box.querySelector('.d-fold').click()
+  await frame()
+  expect(JSON.stringify(prefs.at(-1)) === JSON.stringify(['split', true, true]) && calls.some(([n, i]) => n==='range.diff' && i.root==='/ws' && i.wholeFile===true), 'a click on a fold shows the whole file')
+  ws.dispose()
+  // A note's text: one outline across the spans highlighting cuts it into.
+  const marked = mountDiff(box, {...options, review:true, branch:'topic', head:file.to})
+  await frame()
+  await frame()
+  const marks = [...box.querySelectorAll('.note-mark')]
+  expect(marks.length && marks[0].classList.contains('note-mark-start') && marks.at(-1).classList.contains('note-mark-end'), 'the mark of a note has its edges')
+  marked.dispose()
   localStorage.setItem('git-log.drafts./stale', JSON.stringify([{key:'s1', branch:'topic', version:file.to, anchor:{...note}, text:'kept', start:'', images:[]}]))
   calls.length = 0
   const stale = mountDiff(box, {...options, root:'/stale', review:true, branch:'topic', head:file.to})

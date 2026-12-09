@@ -35,6 +35,19 @@ export function changedRange(before: string, after: string): [number, number, nu
   return [start, before.length - end, after.length - end]
 }
 
+/** Per hunk, how many unchanged lines git left out above it: what a fold row stands for. */
+export function hiddenBefore(hunks: DiffHunk[]): number[] {
+  let next = 1
+  return hunks.map((hunk) => {
+    // An added file has no old side: its new side counts.
+    const side = hunk.oldStart > 0 ? 'old' : 'new'
+    const start = side === 'old' ? hunk.oldStart : hunk.newStart
+    const hidden = Math.max(0, start - next)
+    next = start + hunk.lines.filter((line) => line.kind === ' ' || line.kind === (side === 'old' ? '-' : '+')).length
+    return hidden
+  })
+}
+
 export type ChangeKind = 'added' | 'deleted' | 'modified'
 /** A run of changed rows, `start` to `end` inclusive: what F7 goes to and the map of the file shows. */
 export interface ChangeBlock { start: number; end: number; kind: ChangeKind }

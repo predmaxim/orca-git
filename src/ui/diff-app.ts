@@ -9,10 +9,11 @@ import { pickLocale, setLocale, t } from '../shared/i18n.ts'
 setLocale(pickLocale(orca.locale))
 
 // The code's colors follow the `diffColors` setting (styles.css keys its palettes on this attribute); a change applies at once.
+// WebStorm unless the setting says Orca: diff.html starts with WebStorm too, so the code never flashes the other palette.
 const applyColors = () =>
   void orca.settings
     .get()
-    .then((settings) => (document.documentElement.dataset.diffColors = settings.diffColors === 'webstorm' ? 'webstorm' : 'orca'))
+    .then((settings) => (document.documentElement.dataset.diffColors = settings.diffColors === 'orca' ? 'orca' : 'webstorm'))
     .catch(() => undefined)
 applyColors()
 orca.settings.onDidChange(({ key }) => key === 'diffColors' && applyColors())
@@ -39,6 +40,8 @@ const PREFS_KEY = 'git-log.prefs.diff'
 interface Prefs {
   diffMode?: DiffMode
   diffWholeFile?: boolean
+  /** Long lines wrap; off (the default) each half scrolls sideways. */
+  diffWrap?: boolean
   /** The agent the notes were last sent to. */
   noteAgent?: string
 }
@@ -106,9 +109,11 @@ async function show(): Promise<void> {
       index: state.index,
       mode: prefs.diffMode ?? (innerWidth < 1100 ? 'unified' : 'split'),
       wholeFile,
-      onPrefs: (mode, wholeFile) => {
+      wrap: Boolean(prefs.diffWrap),
+      onPrefs: (mode, wholeFile, wrap) => {
         prefs.diffMode = mode
         prefs.diffWholeFile = wholeFile
+        prefs.diffWrap = wrap
         localStorage.setItem(PREFS_KEY, JSON.stringify(prefs))
       },
       noteAgent: prefs.noteAgent,

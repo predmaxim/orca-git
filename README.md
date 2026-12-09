@@ -81,14 +81,24 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   the full message, author, committer, date and branches. A single selected commit is expanded at once.
 - **Diff tab**: one editor tab per repository; the next file you open replaces its content. The tab's
   selection and the file it shows are kept in the plugin's storage: Orca stops an idle plugin worker and
-  starts a new one on the next request, and the new one shows them again instead of the placeholder. Side by
-  side or unified, with changed words highlighted and syntax highlighting for 24 languages, in the colors
-  the **Diff colors** setting picks. **Orca** (the default): the colors and font of Orca's file editor
-  with a theme that brings no editor colors of its own (Monaco's dark and light themes), because Orca
-  does not pass a theme's editor colors to plugins
+  starts a new one on the next request, and the new one shows them again instead of the placeholder. It is
+  laid out after WebStorm's diff: one row of icon tools, each named with its key in its tooltip (↑ / ↓ the
+  changes, ‹ / › the files with "1/12 files", Side by side and Unified, **Wrap long lines**, **Whole file**,
+  **Go to file**), the file's folder muted and its name in bold, "N changes" (the blocks F7 goes through),
+  then the review's notes count and **To agent**; under it, the revision of each half with a lock, its short
+  hash and path. Where git left unchanged lines out, a row says "N unchanged lines" instead of a
+  `@@ -a +b @@` header; a click (or Enter) on it shows the whole file. Long lines do not wrap: each half
+  scrolls sideways on its own, with its scroll bar at the bottom, a sideways gesture or Shift with the wheel
+  over it, while the line numbers stay; **Wrap long lines** wraps them instead, and the choice is kept like
+  Side by side and Whole file. Side by side or unified, with changed words highlighted and syntax
+  highlighting for 24 languages, in the colors the **Diff colors** setting picks. **WebStorm** (the
+  default): WebStorm 2026.2's Islands Dark and Islands Light, the editor background included, gray
+  deleted lines, no hatching on the side without lines, in JetBrains Mono 13 px with WebStorm's line height
+  (1.2 of the font's height, 21 px), the font bundled with the plugin. **Orca**: the colors and font of
+  Orca's file editor with a theme that brings no editor colors of its own (Monaco's dark and light themes),
+  because Orca does not pass a theme's editor colors to plugins
   ([stablyai/orca#40879](https://github.com/stablyai/orca/issues/40879)); a theme with its own editor
-  colors shows other colors in Orca's editor. **WebStorm**: WebStorm 2026.2's Islands Dark and Islands
-  Light, the editor background included. The highlighter knows tokens, not meaning: it cannot tell a
+  colors shows other colors in Orca's editor. The highlighter knows tokens, not meaning: it cannot tell a
   local function from a global one the way WebStorm does, so a few names are colored by their place
   instead (parameters plain, object keys and properties as fields). A change of the setting applies at
   once. Toggle **Whole file** for full context: a 5 px map of the whole file then runs along the right
@@ -115,7 +125,7 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   Existing threads keep messages, images and send history. Unassigned older discussions can be
   included in the current review from the list. A note is a
   **thread**, as in Azure DevOps pull requests: its card stands under the last selected line, in the half of its side in split, with the selected text
-  highlighted, and is no wider than 760 px, so its buttons stay next to its text. On top, where the note
+  outlined (a thin yellow line over a light yellow fill, which holds on green and gray changed lines alike), and is no wider than 760 px, so its buttons stay next to its text. On top, where the note
   is ("Line 40 · new") and the thread's state (Resolved; Sent, no answer yet; Not sent; or the verdict of
   the agent's last answer and Fixed); once the agent has answered, a rail on the card's left repeats the
   verdict's colour (yellow: it asks you; blue: answered or refuted; green: confirmed). Below, the messages
@@ -168,7 +178,7 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   or a delete, Send again, Resolved, Open again or the opening of a note's commit is refused, the Notes
   button's text and border turn yellow, its tooltip says why, and so does
   a line at the top of the list.
-- **Send notes to an agent**: **Send to an agent** in the Diff tab's header, with the count of unsent
+- **Send notes to an agent**: **To agent** in the Diff tab's header, with the count of unsent
   notes (shown while a note is unsent), opens a menu of agent kinds (the ones Orca lists, plus claude and codex; the last one used
   first): all eligible unsent notes in this review (outdated threads too while they were never sent;
   one sent before goes again only on its own), or only those of the file shown. The plugin writes a folder
@@ -211,7 +221,7 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   menus, dialogs, buttons and corner radius (its 20 `--orca-*` tokens). Notices are tinted green
   (done), red (error), blue (info) and yellow (warning). What Orca does not pass follows WebStorm
   (Islands Dark and Islands Light): file status colors, graph lanes and ref icons; the code in the Diff
-  tab follows the **Diff colors** setting. Orca does not pass its app font to plugins yet
+  tab follows the **Diff colors** setting (JetBrains Mono, bundled, with WebStorm's colors). Orca does not pass its app font to plugins yet
   ([stablyai/orca#42575](https://github.com/stablyai/orca/issues/42575)), so the plugin uses Orca's own
   fallbacks: Geist when installed, else the system sans-serif, and for code the system monospace font.
 - **Multi-select**: click, Ctrl/⌘-click, Shift-click, arrows, Page Up/Down, Home/End, Ctrl+A.
@@ -569,6 +579,8 @@ Review notes and the agent's answers are markdown, read with the lexer of [marke
 Interface icons are [Lucide](https://lucide.dev) (ISC), the bodies of 35 icons from `lucide-static` 0.469.0 inlined in `src/ui/dom.ts` with the license notice.
 
 The commit list uses [Inter 4.1](https://github.com/rsms/inter/releases/tag/v4.1) (SIL Open Font License), bundled with its license in `src/vendor/inter/`.
+
+The Diff tab's code uses [JetBrains Mono 2.304](https://github.com/JetBrains/JetBrainsMono/releases/tag/v2.304) (SIL Open Font License), its Regular and Italic web fonts bundled with the license in `src/vendor/jetbrains-mono/`.
 
 ## License
 
