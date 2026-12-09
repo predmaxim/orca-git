@@ -3,8 +3,8 @@ import { appendFileSync, closeSync, constants, existsSync, fstatSync, mkdirSync,
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { OrcaWorkerApi, PanelRequestContext } from 'orca/worker'
 import { pickLocale, setLocale, t } from '../shared/i18n.ts'
-import type { ActionResult, DiffTabState, HeadReview, NoteImage, NoteResult, RepoResult, RevealResult, ReviewNote, SelectionFile } from '../shared/protocol.ts'
-import { draftCoordinates, MAX_DRAFTS, MAX_IMAGES, noteFileIndex, PLACE_FILES, stateOf, unsentOf, waitingFor } from '../shared/notes.ts'
+import type { ActionResult, DiffTabState, HeadReview, NoteImage, NoteResult, RepoResult, RevealResult, ReviewNote, ReviewView, SelectionFile, ViewRange } from '../shared/protocol.ts'
+import { draftCoordinates, MAX_DRAFTS, MAX_IMAGES, neverSent, noteFileIndex, PLACE_FILES, stateOf, unsentOf, waitingFor } from '../shared/notes.ts'
 import { answerImages, attachImage, checkImages, dropImages, putImage, readImage, sweepImages } from './images.ts'
 import { checkRewrite, runAction } from './actions.ts'
 import { checkBackup, checkReset, deleteBackup, realFile, runGuarded } from './backup.ts'
@@ -16,11 +16,11 @@ import { createGit, GitError, type Git } from './git.ts'
 import { readDetails, readLogPage, readRefs, selectionDepth } from './log.ts'
 import { resolveRepo, toplevel } from './repo.ts'
 import { takeReveal } from './reveal.ts'
-import { readHeadReview as currentReview, reviewFilesBetween, reviewPage } from './headReview.ts'
+import { readHeadReview as currentReview, readReviewView, reviewFilesBetween, reviewPage } from './headReview.ts'
 import { readFileDiff } from './diff.ts'
 import { readRangeDiff, readSelectionFiles } from './selection.ts'
 import { findNoteCommit } from './noteCommit.ts'
-import { outdatedAtHead, placeNotes, reviewThreads, reviewAnchor, legacyOwner, setPlaceLog, type Hunk } from './notePlace.ts'
+import { changedBy, isAncestor, outdatedAtHead, placeNotes, reviewThreads, reviewAnchor, legacyOwner, setPlaceLog, type Hunk } from './notePlace.ts'
 import { addNote, agentKey, checkDraft, includeNote, deleteNotes, diffKey, editMessage, fitList, listNotes, markSent, markUnsent, pendingRoots, removeMessage, replyNote, resendNote, resolveNote, setAnswers, setNotesLog } from './notes.ts'
 import { promptRefusal, readAnswers, removeReview, reviewPaths, reviewPrompt, writeReview } from './review.ts'
 import { browseSkills, checkSkills, listSkills, saveSkills, skillPathAbs, skillsForReview } from './skills.ts'
@@ -45,6 +45,8 @@ interface ReviewTarget {
   historicalFrom?: string
   reveal?: string
   list?: true
+  /** A view of the branch; a historical target shows its own commits instead. A literal type: it is stored as JSON. */
+  view?: { from: string; to: string }
 }
 interface SavedReviewTarget extends ReviewTarget {
   branch: string
@@ -295,9 +297,15 @@ interface ReviewOpen {
   target?: ReviewTarget
   historyFiles?: SelectionFile[]
   expected?: { branch?: string; head?: string; from?: string | null }
+  /** A view to show instead of the target's; null: the whole branch. */
+  view?: ReviewView | null
   focus?: boolean
   post?: boolean
 }
+
+/** The `{from, to}` of 40 hex a request names, else null. */
+const viewIn = (view: any): ReviewView | null =>
+  [view?.from, view?.to].every(hash => typeof hash === 'string' && /^[0-9a-f]{40}$/.test(hash)) ? { from: view.from, to: view.to } : null
 
 /** Rebuild the already shown review around its file. Only an explicit open may create or focus an editor. */
 async function syncReviewTab(root: string, options: ReviewOpen = {}): Promise<{ ok: boolean; reason?: string }> {
@@ -326,18 +334,27 @@ async function syncReviewTab(root: string, options: ReviewOpen = {}): Promise<{ 
       (expected.head !== undefined && expected.head !== head) || (expected.from !== undefined && expected.from !== from))) {
     return { ok: false, reason: t('reviewRangeChanged') }
   }
-  if (!options.target && previous && previous.target.branch === branch && previous.target.head === head &&
-      previous.target.from === from && (!reason || reason === previous.state.reason)) return { ok: true }
   const saved = previous?.target.branch === branch ? previous.target
     : await orcaApi.storage.get(reviewTabKey(root, branch)) as SavedReviewTarget | null
-  let target: ReviewTarget | undefined = options.target ?? saved ?? undefined
+  // A note's original context keeps the view the tab had, from storage too once Orca restarted the worker: the same view sent
+  // again keeps the context; another view, or the whole branch, leaves it.
+  let target: ReviewTarget | undefined = options.target?.historical && saved?.view ? { view: saved.view, ...options.target } : options.target ?? saved ?? undefined
   if (!target) {
     const last = previous?.target ?? (typeof lastBranch === 'string' && lastBranch !== branch
       ? await orcaApi.storage.get(reviewTabKey(root, lastBranch)) as SavedReviewTarget | null : null)
     const path = manualPath ?? last?.path
     target = path ? { path } : {}
   }
+  const viewChanged = options.view !== undefined && (options.view?.from !== target.view?.from || options.view?.to !== target.view?.to)
+  if (viewChanged) {
+    // A view the panel picked replaces the original context of a note notes.open showed, too.
+    const { view: _, historical: _h, historicalFrom: _f, ...rest } = target
+    target = options.view ? { ...rest, view: options.view } : rest
+  }
+  if (!options.target && !viewChanged && previous && previous.target.branch === branch && previous.target.head === head &&
+      previous.target.from === from && (!reason || reason === previous.state.reason)) return { ok: true }
   let files = snapshot?.files ?? []
+  let view: ViewRange | undefined
   if (snapshot && target.historical) {
     try {
       files = options.historyFiles ?? (target.historicalFrom
@@ -347,20 +364,41 @@ async function syncReviewTab(root: string, options: ReviewOpen = {}): Promise<{ 
       reason = errorText(error)
       files = []
     }
+  } else if (snapshot && target.view) {
+    try {
+      const shown = await readReviewView(git, snapshot, target.view)
+      if (shown) ({ files, view } = shown)
+      // A click on a view whose commit left the branch is stale; a refresh shows the whole branch.
+      else if (options.target) return { ok: false, reason: t('reviewRangeChanged') }
+      else {
+        const { view: _, ...rest } = target
+        target = rest
+      }
+    } catch (error) {
+      reason = errorText(error)
+      files = []
+    }
   }
   const path = target.path
   let index = path ? files.findIndex(file => file.path === path) : 0
   if (index < 0 && path) index = files.findIndex(file => file.oldPath === path)
+  // Another view keeps the file when it has it, else starts at its first.
+  if (index < 0 && viewChanged && !target.historical && files.length) index = 0
   if (index < 0) {
     reason ??= t('reviewFileGone', { path: path! })
     files = []
   }
-  const { first, count } = files.length ? fitWindow(files, index) : { first: 0, count: 0 }
-  const open = !options.target && !previous && saved?.head === head && saved?.from === from ? saved.open : randomBytes(6).toString('hex')
-  const state: DiffTabState = {
+  // A response is capped at 1 MiB: the view's commits go with the files.
+  const { first, count } = files.length ? fitWindow(files, index, 900_000 - (view ? new TextEncoder().encode(JSON.stringify(view)).length : 0)) : { first: 0, count: 0 }
+  // A view has the same files at any HEAD: its tab keeps its opening and window, so a new commit does not rebuild it under the user.
+  // A tab that shows another branch is rebuilt.
+  const pinned = !options.target && !viewChanged && view !== undefined && saved != null && (!previous || previous.target === saved) &&
+    !reason && !previous?.state.reason
+  const open = pinned || (!options.target && !viewChanged && !previous && saved?.head === head && saved?.from === from) ? saved!.open : randomBytes(6).toString('hex')
+  const state: DiffTabState = pinned && previous ? { ...previous.state, head } : {
     root, review: true, branch, head, open, files: files.slice(first, first + count), index: files.length ? index - first : 0,
     ...(target.reveal ? { reveal: target.reveal } : {}), ...(target.historical ? { historical: true } : {}),
-    ...(target.list ? { list: true } : {}), ...(reason ? { reason } : {})
+    ...(target.list ? { list: true } : {}), ...(view ? { view: { ...view, count: view.hashes.length } } : {}), ...(reason ? { reason } : {})
   }
   const savedTarget = { ...target, ...(path && files[index] ? { path: files[index].path } : {}), branch, head, from, open }
   // New windows read diff.state as soon as editor.open mounts the frame.
@@ -443,7 +481,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!result.ok || !result.git) return null
     repos.set(result.repo.root, result.git)
     const hash = await result.git.run(['rev-parse', '--verify', '--quiet', `${asked.hash}^{commit}`])
-    return hash.ok ? { repo: result.repo, hash: hash.stdout.trim() } : null
+    if (!hash.ok) return null
+    const full = hash.stdout.trim()
+    // The view of the commit in a review runs from its first parent; a root commit has none.
+    const parent = await result.git.run(['rev-parse', '--verify', '--quiet', `${full}^1^{commit}`])
+    return { repo: result.repo, hash: full, ...(parent.ok ? { parent: parent.stdout.trim() } : {}) }
   })
 
   handle('repo.refs', async ({ root }) => readRefs(await gitFor(root)))
@@ -577,29 +619,48 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { active }
   }))
 
-  handle('review.snapshot', async ({ root, cursor }) => {
+  // A view no longer valid gives the whole branch, marked `gone`.
+  handle('review.snapshot', async ({ root, cursor, view }) => {
     if (cursor) {
       const page = reviewPages.get(root)
       if (!page || page.id !== cursor.id) throw new Error(t('reviewRangeChanged'))
       return reviewPage(page.snapshot, page.id, cursor)
     }
     return inDiffOrder(root, async () => {
-      const snapshot = await currentReview(await gitFor(root))
+      const git = await gitFor(root)
+      const whole = await currentReview(git)
+      const shown = view == null ? whole : await readReviewView(git, whole, view)
+      const snapshot = shown ?? whole
       const cached = reviewPages.get(root)
       const id = cached?.snapshot === snapshot ? cached.id : randomBytes(6).toString('hex')
       reviewPages.set(root, { id, snapshot })
-      return reviewPage(snapshot, id)
+      return shown ? reviewPage(snapshot, id) : { ...reviewPage(snapshot, id), gone: true as const }
     })
   })
 
-  handle('review.diffOpen', ({ root, path, from, to, note, branch }) => inDiffOrder(root, async () => {
+  handle('review.diffOpen', ({ root, path, from, to, note, branch, view }) => inDiffOrder(root, async () => {
     if (path !== undefined && typeof path !== 'string') return { ok: false, reason: t('diffInvalid') }
     const reveal = typeof note === 'string' && /^[0-9a-f]{12}$/.test(note) ? note : undefined
-    return syncReviewTab(root, { target: { ...(path ? { path } : { list: true }), ...(reveal ? { reveal } : {}) }, expected: { branch, from, head: to }, focus: true })
+    // A file of a view runs from..to of the view, not of the branch.
+    const shown = viewIn(view)
+    if (view != null && (!shown || (from !== undefined && from !== shown.from) || (to !== undefined && to !== shown.to))) return { ok: false, reason: t('reviewRangeChanged') }
+    return syncReviewTab(root, { target: { ...(path ? { path } : { list: true }), ...(reveal ? { reveal } : {}), ...(shown ? { view: shown } : {}) }, expected: shown ? { branch } : { branch, from, head: to }, focus: true })
   }))
 
-  handle('review.diffRefresh', ({ root, head, from, branch }) =>
-    inDiffOrder(root, () => syncReviewTab(root, { expected: { head, from, branch } })))
+  handle('review.diffRefresh', ({ root, head, from, branch, view }) =>
+    // No view at all (the tab asking to be built anew) leaves the view the panel picked; null is the whole branch.
+    inDiffOrder(root, () => syncReviewTab(root, { expected: { head, from, branch }, view: view === undefined ? undefined : viewIn(view) })))
+
+  // A thread the tab's view does not show: the tab opens it in the whole branch, and the panel leaves its view.
+  handle('review.whole', ({ root, id }) => inDiffOrder(root, async () => {
+    const git = await gitFor(root)
+    const note = typeof id === 'string' && /^[0-9a-f]{12}$/.test(id) ? (await listNotes(orca.storage, git.root)).find(n => n.id === id) : undefined
+    const [placed] = note ? (await reviewThreads(git, [note], await currentReview(git), blobPairs)).notes : []
+    if (!placed) return { ok: false, reason: t('noteGone') }
+    const opened = await syncReviewTab(git.root, { target: { ...(placed.reviewPath ? { path: placed.reviewPath } : { list: true }), reveal: placed.id }, focus: true })
+    if (opened.ok) orca.panels.post('review.view', { root: git.root, view: null })
+    return opened
+  }))
 
   handle('diff.open', openDiff)
 
@@ -731,18 +792,36 @@ export default function activate(orca: OrcaWorkerApi): void {
     return warning
   }
 
+  /** The current review, when it is of `branch` from `from` and `head` is its HEAD or one the branch has grown past since it was shown. */
   const checkedReview = async (git: Git, branch?: string, head?: string, from?: string) => {
     if (!await isReviewMode(git.root)) throw new Error(t('reviewRangeChanged'))
     const snapshot = await currentReview(git)
-    if ((head !== undefined && snapshot.head !== head) || (branch !== undefined && snapshot.branch !== branch) || (from !== undefined && snapshot.from !== from)) throw new Error(t('reviewRangeChanged'))
+    if ((head !== undefined && snapshot.head !== head && !snapshot.hashes.includes(head)) || (branch !== undefined && snapshot.branch !== branch) || (from !== undefined && snapshot.from !== from)) throw new Error(t('reviewRangeChanged'))
     return snapshot
   }
 
-  handle('notes.review', async ({ root, branch, head }) => {
+  /**
+   * `review` showing `view`, or the whole branch without one; refused when the view is no longer valid. `head`: the HEAD the
+   * frame shows. A view has the same files at any HEAD; the whole branch at an older one is not the current files, so it is refused.
+   */
+  const viewOf = async (git: Git, review: HeadReview, view: unknown, head?: string) => {
+    if (view == null && head !== undefined && head !== review.head) throw new Error(t('reviewRangeChanged'))
+    const shown = view == null ? review : await readReviewView(git, review, view)
+    if (!shown) throw new Error(t('reviewRangeChanged'))
+    return shown
+  }
+
+  handle('notes.review', async ({ root, branch, head, view }) => {
     const git = await gitFor(root)
     const review = await checkedReview(git, branch, head)
+    const shown = await viewOf(git, review, view, head)
     let warning = await ingestWarning(git.root)
-    const { notes, legacy } = await reviewThreads(git, await listNotes(orca.storage, git.root), review, blobPairs)
+    const stored = await listNotes(orca.storage, git.root)
+    const { notes: placed, legacy } = await reviewThreads(git, stored, review, blobPairs, shown.view && { to: shown.view.to, files: shown.files })
+    // In the whole branch too: its Outdated group names the commit. On the stored lines: a view put its own in `placed`.
+    const byId = new Map(stored.map(n => [n.id, n]))
+    const changed = await changedBy(git, placed.filter(n => n.outdated).map(n => ({ ...byId.get(n.id)!, outdated: true as const })), review.head, blobPairs)
+    const notes = placed.map(n => changed.has(n.id) ? { ...n, changedBy: changed.get(n.id) } : n)
     const kept = fitList([...notes, ...legacy])
     if (kept.cut) warning = [warning, t('notesCut', { count: kept.cut })].filter(Boolean).join(' ')
     const ids = new Set(kept.notes.map(n => n.id))
@@ -757,18 +836,21 @@ export default function activate(orca: OrcaWorkerApi): void {
     return told(git.root, await includeNote(orca.storage, git.root, id, review.branch))
   })
 
-  handle('drafts.place', async ({ root, branch, head, anchors }) => {
+  handle('drafts.place', async ({ root, branch, head, view, anchors }) => {
     const git = await gitFor(root)
     const review = await checkedReview(git, branch, head)
     if (!Array.isArray(anchors) || anchors.length > MAX_DRAFTS) throw new Error(t('noteInvalid'))
+    const shown = await viewOf(git, review, view, head)
     return Promise.all(anchors.map(async (d) => {
       const anchor = checkDraft({ ...d.anchor, quote: '', body: 'draft' })
       if (!anchor) return {}
       const owner = d.branch ?? await legacyOwner(git, anchor.rev)
       if (!owner || !d.branch && owner === review.branch && !review.hashes.includes(anchor.rev)) return {}
       if (owner !== review.branch) return { branch: owner }
-      const at = await reviewAnchor(git, anchor, review.files, blobPairs)
-      const file = at && review.files.find(f => f.path === at.reviewPath)
+      // As a note: a view older than the version the draft was typed on does not show it.
+      if (shown.view && typeof d.version === 'string' && d.version !== shown.view.to && (await isAncestor(git, shown.view.to, d.version)) === true) return { branch: owner }
+      const at = await reviewAnchor(git, anchor, shown.files, blobPairs)
+      const file = at && shown.files.find(f => f.path === at.reviewPath)
       return { branch: owner, ...(at && file ? { at: { ...draftCoordinates(anchor), start: at.start, end: at.end, path: anchor.side === 'old' ? file.oldPath ?? file.path : file.path, rev: anchor.side === 'old' ? file.from : file.to, blob: anchor.side === 'old' ? file.oldBlob : file.newBlob }, path: file.path } : {}) }
     }))
   })
@@ -857,19 +939,24 @@ export default function activate(orca: OrcaWorkerApi): void {
     return checked
   }
 
-  handle('notes.add', async ({ root, draft, branch, head }) => {
+  // The anchor must be on a file of what the user was shown: the view, or the whole branch at the HEAD shown, which may be older.
+  handle('notes.add', async ({ root, draft, branch, head, view }) => {
     const git = await gitFor(root)
     const key = git.root
     const checked = await withImages(git, draft?.images)
     if (!checked.ok) return checked
     try {
       const review = await checkedReview(git, branch, head)
+      const shown = await viewOf(git, review, view)
+      const to = shown.view?.to ?? head ?? review.head
+      const range = { from: shown.view?.from ?? review.from, to }
+      const files = shown.view || to === review.head ? shown.files : await reviewFilesBetween(git, review.from, to)
       const anchor = checkDraft(draft)
-      const file = anchor && review.files.find(f => anchor.side === 'new'
+      const file = anchor && files.find(f => anchor.side === 'new'
         ? f.path === anchor.path && f.newBlob === anchor.blob && f.to === anchor.rev
         : (f.oldPath ?? f.path) === anchor.path && f.oldBlob === anchor.blob && f.from === anchor.rev)
       if (!file) return { ok: false, reason: t('reviewRangeChanged') }
-      return told(key, await addNote(orca.storage, key, { ...draft, oldTarget: draft.side === 'old' ? file.newBlob ?? null : undefined, images: checked.images }, Date.now(), review.branch, { from: review.from, to: review.head }), checked.images)
+      return told(key, await addNote(orca.storage, key, { ...draft, oldTarget: draft.side === 'old' ? file.newBlob ?? null : undefined, images: checked.images }, Date.now(), review.branch, range), checked.images)
     } catch (error) { return { ok: false, reason: errorText(error) } }
   })
 
@@ -1008,14 +1095,18 @@ export default function activate(orca: OrcaWorkerApi): void {
     // does not have. A note's lines, side and blob never change, so the threads read below get the same marks.
     const projection = await reviewThreads(git, await unsentNotes(), reviewed, blobPairs)
     const outdated = new Set(projection.notes.filter(n => n.outdated).map(n => n.id))
-    const eligible = new Map(projection.notes.filter(n => !n.outdated || allowOutdated).map(n => [n.id, n]))
+    // An outdated thread sent before goes only on its own; one never sent goes with the others.
+    const eligible = new Map(projection.notes.filter(n => !n.outdated || allowOutdated || neverSent(n)).map(n => [n.id, n]))
+    // Also before the threads are read: the commit that changed an outdated thread's lines, for the agent.
+    const changed = await changedBy(git, [...eligible.values()].filter(n => n.outdated), reviewed.head, blobPairs)
     await checkedReview(git, reviewed.branch, reviewed.head, reviewed.from)
     // The threads and their NEW messages as they are now, after the waits above: what the notes file says is what gets marked.
     const notes = (await unsentNotes()).flatMap(n => {
       const at = eligible.get(n.id)
       if (!at) return []
       const file = !at.outdated && reviewed.files.find(f => f.path === at.reviewPath)
-      return [file ? { ...n, path: n.side === 'old' ? file.oldPath ?? file.path : file.path, start: at.start, end: at.end, blob: (n.side === 'old' ? file.oldBlob : file.newBlob)!, rev: (n.side === 'old' ? file.from : file.to)! } : n]
+      return [file ? { ...n, path: n.side === 'old' ? file.oldPath ?? file.path : file.path, start: at.start, end: at.end, blob: (n.side === 'old' ? file.oldBlob : file.newBlob)!, rev: (n.side === 'old' ? file.from : file.to)! }
+        : changed.has(n.id) ? { ...n, changedBy: changed.get(n.id) } : n]
     })
     if (!notes.length) return { ok: false, reason: t('reviewNothing') }
     const review = randomBytes(6).toString('hex')

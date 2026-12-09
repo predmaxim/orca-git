@@ -24,7 +24,8 @@ export interface WorkspaceChoice {
 
 export type RepoResult = { ok: true; repo: RepoInfo } | { ok: false; reason: string; choices?: WorkspaceChoice[] }
 /** A commit another program asked the panel to show: its repository and the full hash. */
-export interface RevealResult { repo: RepoInfo; hash: string }
+/** `parent`: the commit's first parent, absent for a root commit. */
+export interface RevealResult { repo: RepoInfo; hash: string; parent?: string }
 
 export interface BranchRef {
   /** Short name: `main`, `origin/main`, `v1.0`. */
@@ -99,7 +100,13 @@ export interface HeadReview {
   head: string
   from: string
   hashes: string[]
+  /** HEAD's first parents in the branch, newest first, at most 8000: where commits new to a view start. */
+  chain?: string[]
   files: SelectionFile[]
+  /** Present when the request named a valid view; `files` are then the view's files. */
+  view?: ViewRange
+  /** The request named a view that is no longer valid; this page is the whole branch. */
+  gone?: true
 }
 
 export interface ReviewCursor {
@@ -109,6 +116,11 @@ export interface ReviewCursor {
 }
 
 export type ReviewPage = HeadReview & { next?: ReviewCursor }
+
+/** A review view: the diff from..to inside the branch. Absent means the whole branch. */
+export interface ReviewView { from: string; to: string }
+/** A view with its commits (`rev-list to ^from`, newest first) and the subject of `to` when it is one commit. */
+export interface ViewRange extends ReviewView { hashes: string[]; subject?: string }
 
 export interface CommitDetails {
   hash: string
@@ -192,6 +204,10 @@ export interface ReviewNote extends NoteAnchor {
   resolvedAt?: number
   /** Its lines changed since its commit, as of HEAD: computed by notes.list and a send, never stored. */
   outdated?: true
+  /** A new-side note shown on the old side of the review view, which rewrote its lines. Computed, never stored. */
+  changedHere?: true
+  /** An outdated new-side note: the last commit that stopped its lines from carrying. Computed, never stored. */
+  changedBy?: string
 }
 /** Where a note written on another version of a file stands on this one: its lines there, or `outdated` when they changed. */
 export type NotePlace = { id: string; start: NotePoint; end: NotePoint } | { id: string; outdated: true }
@@ -399,6 +415,8 @@ export interface DiffTabState {
   open: string
   /** The id of the note the tab scrolls to once it shows the file; every `diff.state` gives it until `diff.index` or another opening. */
   reveal?: string
+  /** The review view the files are of, with how many commits it holds; absent for the whole branch. */
+  view?: ViewRange & { count: number }
 }
 
 declare module 'orca' {
@@ -412,9 +430,13 @@ declare module 'orca' {
     'commit.details': { input: { root: string; hash: string }; output: CommitDetails }
     'file.diff': { input: { root: string; hash: string; path: string; oldPath?: string; wholeFile?: boolean }; output: WireDiff }
     'review.mode': { input: { root: string; active?: boolean }; output: { active: boolean } }
-    'review.snapshot': { input: { root: string; cursor?: ReviewCursor }; output: ReviewPage }
-    'review.diffOpen': { input: { root: string; branch?: string; path?: string; to?: string; from?: string | null; note?: string }; output: { ok: boolean; reason?: string } }
-    'review.diffRefresh': { input: { root: string; head?: string; from?: string; branch?: string }; output: { ok: boolean; reason?: string } }
+    'review.snapshot': { input: { root: string; cursor?: ReviewCursor; view?: ReviewView }; output: ReviewPage }
+    /** With `view`, `from` and `to` are the view's: the tab shows the view's files. */
+    'review.diffOpen': { input: { root: string; branch?: string; path?: string; to?: string; from?: string | null; note?: string; view?: ReviewView }; output: { ok: boolean; reason?: string } }
+    /** `view`: the one to show; null or absent, the whole branch. The tab keeps its file when the new files have it, else shows the first. */
+    'review.diffRefresh': { input: { root: string; head?: string; from?: string; branch?: string; view?: ReviewView | null }; output: { ok: boolean; reason?: string } }
+    /** Opens the Diff tab on thread `id` in the whole branch and posts `review.view` with no view. */
+    'review.whole': { input: { root: string; id: string }; output: { ok: boolean; reason?: string } }
     'selection.files': { input: { root: string; hashes: string[] }; output: SelectionFile[] }
     'range.diff': { input: { root: string; from: string | null; to: string; path: string; oldPath?: string; wholeFile?: boolean }; output: WireDiff }
     'patch.create': { input: { root: string; hashes: string[]; path?: string; overwrite?: boolean }; output: PatchResult }
@@ -442,16 +464,17 @@ declare module 'orca' {
     'diff.state': { input: { root: string }; output: DiffTabState | null }
     /** The Diff tab stepped to another file of its state. */
     'diff.index': { input: { root: string; index: number; open?: string }; output: { ok: boolean } }
-    'notes.review': { input: { root: string; branch: string; head: string }; output: { notes: ReviewNote[]; legacy: ReviewNote[]; warning?: string } }
+    'notes.review': { input: { root: string; branch: string; head: string; view?: ReviewView }; output: { notes: ReviewNote[]; legacy: ReviewNote[]; warning?: string } }
     'notes.include': { input: { root: string; id: string; branch: string; head: string }; output: NoteResult }
-    'drafts.place': { input: { root: string; branch: string; head: string; anchors: { anchor: Omit<NoteAnchor, 'quote'>; branch?: string }[] }; output: { branch?: string; at?: Omit<NoteAnchor, 'quote'>; path?: string }[] }
+    /** `version`: the commit the draft was typed on; a view older than it does not show the draft. */
+    'drafts.place': { input: { root: string; branch: string; head: string; view?: ReviewView; anchors: { anchor: Omit<NoteAnchor, 'quote'>; branch?: string; version?: string }[] }; output: { branch?: string; at?: Omit<NoteAnchor, 'quote'>; path?: string }[] }
     'drafts.paths': { input: { root: string; branch: string; paths?: string[]; images?: string[] }; output: string[] }
     'notes.list': { input: { root: string }; output: { notes: ReviewNote[]; warning?: string } }
     /** Opens the Diff tab on the commit whose own diff shows the note `id`, to scroll to it once, and posts `commit.reveal`; `reason` when the note, its commit or its file there is gone. */
     'notes.open': { input: { root: string; id: string }; output: { ok: boolean; reason?: string } }
     /** Per file of `files`, in their order: the notes of other versions of its sides carried to it, and the outdated ones; [] for a file with none. At most 100 files, else refused. */
     'notes.place': { input: { root: string; files: SelectionFile[] }; output: { places: NotePlace[][] } }
-    'notes.add': { input: { root: string; draft: NoteDraft; branch?: string; head?: string }; output: NoteResult }
+    'notes.add': { input: { root: string; draft: NoteDraft; branch?: string; head?: string; view?: ReviewView }; output: NoteResult }
     /** A new message of the user at the end of the thread; it opens a resolved one again. */
     'notes.reply': { input: { root: string; id: string; body: string; images?: NoteImage[] }; output: NoteResult }
     /** Changes a message of the user that was not sent. */
@@ -495,5 +518,7 @@ declare module 'orca' {
     'drafts.changed': { root: string }
     /** The Diff tab of `root` now shows commit `hash`, the commit of a note: the panel of `root` selects it and the file `path`. */
     'commit.reveal': { root: string; hash: string; path: string }
+    /** The Diff tab of `root` now shows `view`; null: the whole branch. */
+    'review.view': { root: string; view: ReviewView | null }
   }
 }

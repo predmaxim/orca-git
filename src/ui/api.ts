@@ -29,6 +29,7 @@ import type {
   RevealResult,
   ResetCheck,
   ReviewNote,
+  ReviewView,
   RewriteKind,
   SelectionFile
 } from '../shared/protocol.ts'
@@ -84,8 +85,9 @@ export const api = {
   diff: (root: string, hash: string, file: FileChange, wholeFile: boolean): Promise<FileDiff> =>
     call('file.diff', { root, hash, path: file.path, ...(file.oldPath ? { oldPath: file.oldPath } : {}), wholeFile }, LONG).then(fromWire),
   reviewMode: (root: string, active?: boolean): Promise<{ active: boolean }> => call('review.mode', { root, active }, LONG),
-  reviewSnapshot: async (root: string): Promise<HeadReview> => {
-    const { next, ...snapshot }: ReviewPage = await call('review.snapshot', { root }, LONG)
+  /** With `view`, the files are the view's; the answer says `gone` and holds the whole branch when the view left it. */
+  reviewSnapshot: async (root: string, view?: ReviewView): Promise<HeadReview> => {
+    const { next, ...snapshot }: ReviewPage = await call('review.snapshot', { root, view }, LONG)
     let cursor = next
     while (cursor) {
       const page: ReviewPage = await call('review.snapshot', { root, cursor }, LONG)
@@ -95,10 +97,13 @@ export const api = {
     }
     return snapshot
   },
-  openReviewDiff: (root: string, file?: SelectionFile, note?: string, branch?: string): Promise<{ ok: boolean; reason?: string }> =>
-    call('review.diffOpen', { root, path: file?.path, from: file?.from, to: file?.to, note, branch }, LONG),
-  refreshReviewDiff: (root: string, snapshot?: HeadReview): Promise<{ ok: boolean; reason?: string }> =>
-    call('review.diffRefresh', { root, head: snapshot?.head, from: snapshot?.from, branch: snapshot?.branch }, LONG),
+  openReviewDiff: (root: string, file?: SelectionFile, note?: string, branch?: string, view?: ReviewView): Promise<{ ok: boolean; reason?: string }> =>
+    call('review.diffOpen', { root, path: file?.path, from: file?.from, to: file?.to, note, branch, view }, LONG),
+  /** `view`: null, the whole branch; absent, the view the tab already has (a tab asking to be built anew). */
+  refreshReviewDiff: (root: string, snapshot?: HeadReview, view?: ReviewView | null): Promise<{ ok: boolean; reason?: string }> =>
+    call('review.diffRefresh', { root, head: snapshot?.head, from: snapshot?.from, branch: snapshot?.branch, view }, LONG),
+  /** Opens the Diff tab on thread `id` in the whole branch; the panel leaves its view on the `review.view` event. */
+  reviewWhole: (root: string, id: string): Promise<{ ok: boolean; reason?: string }> => call('review.whole', { root, id }, LONG),
   selectionFiles: (root: string, hashes: string[]): Promise<SelectionFile[]> => call('selection.files', { root, hashes }, LONG),
   rangeDiff: (root: string, file: SelectionFile, wholeFile: boolean): Promise<FileDiff> =>
     call('range.diff', { root, from: file.from, to: file.to, path: file.path, ...(file.oldPath ? { oldPath: file.oldPath } : {}), wholeFile }, LONG).then(fromWire),
@@ -126,14 +131,15 @@ export const api = {
   diffState: (root: string): Promise<DiffTabState | null> => call('diff.state', { root }),
   diffIndex: (root: string, index: number, open?: string): Promise<{ ok: boolean }> => call('diff.index', { root, index, open }),
   /** git compares the notes with HEAD for it: in a large repository that takes longer than Orca's default 30 s. */
-  reviewNotes: (root: string, branch: string, head: string): Promise<{ notes: ReviewNote[]; legacy: ReviewNote[]; warning?: string }> => call('notes.review', { root, branch, head }, LONG),
+  reviewNotes: (root: string, branch: string, head: string, view?: ReviewView): Promise<{ notes: ReviewNote[]; legacy: ReviewNote[]; warning?: string }> => call('notes.review', { root, branch, head, view }, LONG),
   noteInclude: (root: string, id: string, branch: string, head: string): Promise<NoteResult> => call('notes.include', { root, id, branch, head }),
-  async placeDrafts(root: string, branch: string, head: string, anchors: { anchor: Omit<NoteAnchor, 'quote'>; branch?: string }[]): Promise<{ branch?: string; at?: Omit<NoteAnchor, 'quote'>; path?: string }[]> {
-    const params = { root, branch, head }
+  /** `version`: the commit a draft was typed on; a view older than it does not show it. */
+  async placeDrafts(root: string, branch: string, head: string, anchors: { anchor: Omit<NoteAnchor, 'quote'>; branch?: string; version?: string }[], view?: ReviewView): Promise<{ branch?: string; at?: Omit<NoteAnchor, 'quote'>; path?: string }[]> {
+    const params = { root, branch, head, view }
     const batches: typeof anchors[] = []
     let batch: typeof anchors = []
     for (const d of anchors) {
-      const clean = { anchor: draftCoordinates(d.anchor), branch: d.branch }
+      const clean = { anchor: draftCoordinates(d.anchor), branch: d.branch, version: d.version }
       // Leave room for the Orca request envelope. A single validated path fits even in UTF-8.
       if (batch.length && new TextEncoder().encode(JSON.stringify({ ...params, anchors: [...batch, clean] })).length > 60_000) {
         batches.push(batch)
@@ -150,7 +156,7 @@ export const api = {
   notesOpen: (root: string, id: string): Promise<{ ok: boolean; reason?: string }> => call('notes.open', { root, id }, LONG),
   /** Per file, the notes of other versions of it carried to it and the outdated ones; at most 100 files. git compares blobs for it. */
   notesPlace: (root: string, files: SelectionFile[]): Promise<{ places: NotePlace[][] }> => call('notes.place', { root, files }, LONG),
-  noteAdd: (root: string, draft: NoteDraft, branch: string, head: string): Promise<NoteResult> => call('notes.add', { root, draft, branch, head }),
+  noteAdd: (root: string, draft: NoteDraft, branch: string, head: string, view?: ReviewView): Promise<NoteResult> => call('notes.add', { root, draft, branch, head, view }),
   noteReply: (root: string, id: string, body: string, images?: NoteImage[]): Promise<NoteResult> => call('notes.reply', { root, id, body, images }),
   noteEdit: (root: string, id: string, message: string, body: string): Promise<NoteResult> => call('notes.edit', { root, id, message, body }),
   noteResend: (root: string, id: string): Promise<NoteResult> => call('notes.resend', { root, id }),

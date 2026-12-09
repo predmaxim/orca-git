@@ -45,7 +45,10 @@ async function run(t, script) {
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   const profile = await mkdtemp(join(tmpdir(), 'git-log-panel-test-'))
-  const browser = spawn(chromium, ['--headless', '--disable-gpu', '--disable-dev-shm-usage', '--no-first-run', '--no-default-browser-check',
+  // --disable-extensions: in a fresh profile an extension installed with the system Chromium (158, Omarchy) opens its own tab
+  // about 2.6 s in, which sends the test page to the background; a hidden page gets no animation frames, and the panel draws its
+  // rows in one, so steps after that waited for rows that never came.
+  const browser = spawn(chromium, ['--headless', '--disable-gpu', '--disable-dev-shm-usage', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
     ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), '--user-data-dir=' + profile, 'http://127.0.0.1:' + server.address().port], { stdio: 'ignore' })
   const exited = new Promise((resolve) => browser.once('exit', resolve))
   const timer = setTimeout(() => result.reject(new Error('panel test timed out')), 20000)
@@ -62,3 +65,4 @@ async function run(t, script) {
 }
 
 test('only a review diff shows its current, outdated and legacy discussions', (t) => run(t, 'review-diff'))
+test('a review view of a commit or a run follows clicks, keys, new commits and Workflow, and survives a fresh frame', (t) => run(t, 'commit-view'))

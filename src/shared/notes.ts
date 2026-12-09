@@ -3,6 +3,8 @@ import type { NoteAnchor, NoteMessage, NotePlace, NoteSide, ReviewNote, Selectio
 /** Limits of review notes; the worker enforces them, the frames use them to size inputs. */
 export const MAX_NOTES = 200
 export const MAX_DRAFTS = 10
+/** The most first-parent commits a review snapshot lists (`HeadReview.chain`). */
+export const REVIEW_CHAIN = 8000
 export const MAX_MESSAGES = 100
 export const MAX_QUOTE = 2000
 export const MAX_BODY = 4000
@@ -18,6 +20,11 @@ export function draftCoordinates({ path, side, blob, rev, start, end, oldTarget 
 /** The user's messages not sent yet. */
 export function unsentOf(note: ReviewNote): NoteMessage[] {
   return note.messages.filter((m) => m.author === 'user' && m.sentAt === undefined)
+}
+
+/** No message of the user has gone to an agent yet. */
+export function neverSent(note: ReviewNote): boolean {
+  return !note.messages.some((m) => m.author === 'user' && m.sentAt !== undefined)
 }
 
 /** The send the user's last sent message went out with, when no agent message answers it. */

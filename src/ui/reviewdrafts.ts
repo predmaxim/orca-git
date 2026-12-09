@@ -10,6 +10,8 @@ export interface ReviewDraft {
   text: string
   start: string
   images: NoteImage[]
+  /** The commit it was typed on: the review view's `to`, or HEAD in the whole branch. */
+  version?: string
 }
 
 export function readDrafts(root: string): ReviewDraft[] {

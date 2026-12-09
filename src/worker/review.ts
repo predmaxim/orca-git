@@ -9,6 +9,7 @@ export interface ReviewPaths { dir: string; notes: string; guide: string; answer
 
 const FOLDER = '.orca-git-log'
 const ID = /^[0-9a-f]{12}$/
+const HASH = /^[0-9a-f]{40}$/
 
 /** <root>/.orca-git-log/review-<review>/ with notes.md, SKILL.md and answers/. */
 export function reviewPaths(root: string, review: string): ReviewPaths {
@@ -19,7 +20,7 @@ export function reviewPaths(root: string, review: string): ReviewPaths {
 // Every line break a reader may start a line at, so no body line is left at column 0.
 const indent = (text: string): string => text.split(/\r\n|[\n\r\v\f\x85\u2028\u2029]/).map((line) => `    ${line}`).join('\n')
 
-/** `outdated`: the ids of the notes whose lines changed since their commit (`outdatedAtHead`). */
+/** `outdated`: the ids of the notes whose lines changed since their commit (`outdatedAtHead`); `changedBy` on such a note names the commit that changed them. */
 export function notesFile(notes: ReviewNote[], paths: ReviewPaths, skills: string[] = [], outdated: Set<string> = new Set()): string {
   const head = [
     '# Review notes',
@@ -32,7 +33,8 @@ export function notesFile(notes: ReviewNote[], paths: ReviewPaths, skills: strin
       `## Thread ${n.id}`,
       `File: ${n.path}`,
       `Lines: ${n.start.line}-${n.end.line}, ${n.side} side, as of commit ${n.rev} (git show ${n.rev}:${n.path})`,
-      ...(outdated.has(n.id) ? [`Outdated: the code at these lines changed after ${n.rev}; compare with the current file before acting.`] : []),
+      ...(n.range && [n.range.from, n.range.to].every((rev) => HASH.test(rev)) ? [`Reviewed in: git diff ${n.range.from}..${n.range.to} (git log --oneline ${n.range.from}..${n.range.to})`] : []),
+      ...(outdated.has(n.id) ? [`Outdated: the code at these lines changed after ${n.rev}; compare with the current file before acting.`, ...(n.changedBy ? [`Changed by: ${n.changedBy} (git show ${n.changedBy} -- ${n.path})`] : [])] : []),
       'Selected:',
       indent(n.quote),
       'Messages, oldest first:',

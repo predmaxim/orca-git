@@ -124,6 +124,38 @@ test('the notes file tells the agent which notes are outdated', async () => {
   assert.equal(notesFile(notes, paths).includes('Outdated:'), false)
 })
 
+test('the notes file names the review range and the commit that changed the lines', () => {
+  const paths = reviewPaths('/repo', 'bbbbbbbbbbbb')
+  const [a, b, c] = ['a', 'b', 'c'].map((x) => x.repeat(40))
+  const changed = { ...note('aaaaaaaaaaa1', 'new', 'd'.repeat(40), b, 3, 4), range: { from: a, to: b }, changedBy: c }
+  const file = notesFile([changed, { ...note('aaaaaaaaaaa2', 'new', 'd'.repeat(40), b, 5, 6), range: { from: 'x', to: b } }], paths, [], new Set([changed.id]))
+  assert.match(file, new RegExp(`\nLines: [^\n]*\nReviewed in: git diff ${a}\\.\\.${b} \\(git log --oneline ${a}\\.\\.${b}\\)\nOutdated: [^\n]*\nChanged by: ${c} \\(git show ${c} -- a\\.txt\\)\nSelected:`))
+  assert.equal(file.split('Reviewed in:').length, 2)
+  assert.equal(file.split('Changed by:').length, 2)
+})
+
+test('send all takes an outdated thread that was never sent', async () => {
+  const { root, commit, blob } = repo()
+  const a = commit('a', { 'a.txt': text(...SIX) })
+  const b = commit('b', { 'a.txt': text('a', 'b', 'C', 'd', 'e', 'f') })
+  const fresh = { ...note('aaaaaaaaaaa1', 'new', blob(a), a, 3, 4), branch: 'main' }
+  // Sent once and answered: its new message goes only when the user sends it on its own.
+  const sent = { ...note('aaaaaaaaaaa2', 'new', blob(a), a, 3, 4), branch: 'main', messages: [
+    { id: 'm1', author: 'user' as const, body: 'why?', at: 1, review: 'cccccccccccc', sentAt: 2 },
+    { id: 'm2', author: 'agent' as const, body: 'because', at: 3, review: 'cccccccccccc', verdict: 'answered' as const, fixed: false },
+    { id: 'm3', author: 'user' as const, body: 'and now?', at: 4 }
+  ] }
+  const storage: any = { [notesKey(root)]: { root, ids: [fresh.id, sent.id] }, [noteKey(root, fresh.id)]: fresh, [noteKey(root, sent.id)]: sent }
+  const worker = await mountWorker(main, { host: host(root, { 'agent.launch': { terminalId: 't-1' } }, storage) })
+  await enableReview(worker, root, a)
+  const result = (await worker.request('notes.send', { root, ids: [fresh.id, sent.id], agent: 'claude' })) as any
+  assert.equal(result.ok, true)
+  const file = readFileSync(reviewPaths(root, result.review).notes, 'utf8')
+  assert.match(file, new RegExp(`## Thread ${fresh.id}\n[^]*\nChanged by: ${b} \\(git show ${b} -- a\\.txt\\)\n`))
+  assert.equal(file.includes(`## Thread ${sent.id}`), false)
+  await worker.deactivate()
+})
+
 test('a send writes the outdated mark into the notes file', async () => {
   const { root, commit, blob } = repo()
   const a = commit('a', { 'a.txt': text(...SIX) })

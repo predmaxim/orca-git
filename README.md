@@ -64,6 +64,18 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   Comments can be read, written and sent in Review. In Files, click a note to open its lines.
   The strip by the file scrollbar locates comments and drafts in different colors. A click centers
   the file. A collapsed folder collects the marks of its descendants.
+  **One commit or a run** in Review: click a commit of the branch in Commits to review only its changes
+  (from its first parent, a merge commit too), or Shift+click another one for the run between them;
+  Ctrl+click acts as a click. ↑ / ↓ (with Shift: the run) move the view like a click; a held arrow loads
+  the view of the commit it stops on when the key comes up. The commits of the view get a frame over the
+  branch highlight. The Files header and the Diff tab name the view (`e5f6a7b «Fix parser»`, or
+  `c3d4e5f…e5f6a7b · 3 commits` for a run); **Whole branch** beside it, or Esc in Commits, goes back. A
+  commit below the branch (its base) only shows its details. The view stays put while the agent commits:
+  a banner in Files says "New commit 9a8b7c6 «Refactor»" (or "New commits: 3"), and **Show** opens the
+  commits made since the view was picked, down HEAD's first parents to the first commit the branch already
+  had then, so an amended HEAD opens alone and a merged side branch adds nothing reviewed before. When a commit of the view leaves the branch (amend, rebase),
+  the panel says so and shows the whole branch; notes and drafts stay. The view comes back with Review's
+  other choices for the worktree and branch. Files lists and marks only the notes the view shows.
 - **Details section**: one row per selected commit (short hash, title, author); click a row to expand
   the full message, author, committer, date and branches. A single selected commit is expanded at once.
 - **Diff tab**: one editor tab per repository; the next file you open replaces its content. The tab's
@@ -137,7 +149,18 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   A message shows its images as thumbnails 96 px high under its text; a click or Enter opens one over the
   tab with its name and size, and Esc, a click outside it or × closes it. Links open
   in the browser. **Notes** opens the active review's discussions. Expand **Outdated** to read a thread's
-  original context or explicitly send an outdated comment. The drafts list keeps a draft accessible if
+  original context or explicitly send an outdated comment.
+  In the view of a commit or a run, a note shows on the version it was written on and on later ones,
+  never on an earlier commit (a note written in the whole branch is hidden in the views of its older
+  commits), and not where the view lacks its file. A note whose lines the view rewrote stands on the
+  old side with **Changed in this commit** (**Changed in these commits** for a run). Whether a thread
+  is outdated is still decided by the whole branch: one the view can place stands at its lines with
+  **Outdated · changed in 9a8b7c6**, the commit that last stopped its lines from carrying (the plain
+  Outdated when history was rewritten); in the Notes list, the Outdated label's tooltip names it. A
+  live thread the view does not show is marked **Not in this view** in the list, and a click opens it
+  in the whole branch. A note saved in a view keeps the view as its range, and a draft keeps the
+  version it was started on. A commit of the agent between showing and saving no longer refuses a
+  note, a reply or a send: the review shown only has to be the branch's HEAD or an ancestor of it. The drafts list keeps a draft accessible if
   updated code removed its original anchor. Select new lines to continue it. Opening the list loads
   the notes again, so the agent's answers are read then too. Notes are kept in the plugin's storage, up
   to 200 per repository (see Limitations). When the notes cannot be loaded, the answers cannot be saved,
@@ -146,9 +169,10 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   a line at the top of the list.
 - **Send notes to an agent**: **Send to an agent** in the Diff tab's header, with the count of unsent
   notes (shown while a note is unsent), opens a menu of agent kinds (the ones Orca lists, plus claude and codex; the last one used
-  first): all eligible unsent notes in this review, or only those of the file shown. The plugin writes a folder
+  first): all eligible unsent notes in this review (outdated threads too while they were never sent;
+  one sent before goes again only on its own), or only those of the file shown. The plugin writes a folder
   `.orca-git-log/review-<id>/` in the workspace with `notes.md` (every note: file, lines, the commit it
-  was written on, an `Outdated:` line when HEAD changed its lines, as the Notes list marks it, the selected text, the whole thread of messages oldest first with the new ones marked NEW and each answer of the agent naming the messages it answers, and how to answer; the agent writes one answer file per thread, stored as the agent's message of that send), `SKILL.md` (a short guide for an
+  was written on, a `Reviewed in:` line with the `git diff` and `git log` of the range it was written in, an `Outdated:` line when HEAD changed its lines, as the Notes list marks it, with a `Changed by:` line naming the commit that changed them when it is known, the selected text, the whole thread of messages oldest first with the new ones marked NEW and each answer of the agent naming the messages it answers, and how to answer; the agent writes one answer file per thread, stored as the agent's message of that send), `SKILL.md` (a short guide for an
   independent reviewer) and an empty `answers/`, adds `.orca-git-log/` to the repository's
   `.git/info/exclude`, marks the notes sent and starts a new agent in that workspace whose prompt names
   the three paths. If the agent does not start, the folder is removed and the notes go back to unsent;
@@ -311,7 +335,9 @@ are selected again. The Files section scrolls to the highlighted file. Press Ent
   restored selection no longer changes that file.
 - When Workflow’s **Show the commit in Git** command opens the panel, it searches HEAD and then all branches for the
   requested commit, even if a saved filter would hide it. If the panel is already visible, it can pick up the
-  request at its next start within 30 seconds. [How another program opens a commit](docs/reveal.md)
+  request at its next start within 30 seconds. With Review on and the commit in the reviewed branch, Review stays on
+  with the view of that commit and Commits expanded on its row; otherwise Review turns off and the journal shows it.
+  [How another program opens a commit](docs/reveal.md)
 
 ## Where it shows
 

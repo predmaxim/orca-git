@@ -572,6 +572,11 @@ input[type='radio'] {
   display: none;
 }
 
+/* The new-commit banner of a review view sits between the header and the files. */
+.col-section.collapsed > .banner {
+  display: none;
+}
+
 .sec-note {
   padding: 8px 12px;
   color: var(--muted-fg);
@@ -788,6 +793,12 @@ input[type='radio'] {
 /* Keyboard focus shows on the row the arrows move from, never around the list. */
 .viewport:focus .row.cursor:not(.selected) {
   box-shadow: inset 0 0 0 1px var(--ring);
+}
+
+/* The commits a review view shows: the theme's focus frame over the highlight of the branch's commits. */
+.row.in-view {
+  outline: 1px solid var(--ring);
+  outline-offset: -1px;
 }
 
 .row.dim .text,
@@ -2066,6 +2077,15 @@ input[type='radio']:focus-visible {
   /* The ellipsis goes on the left; the path inside is an LTR <bdi>, so its leading dot stays first. */
   direction: rtl;
   text-align: left;
+}
+
+/* The review view the files are of, after the path: it shrinks before the path does. */
+.diff-title .diff-caption {
+  flex: 0 100 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* The body and the map of the file at its right edge. */

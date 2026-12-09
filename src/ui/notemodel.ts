@@ -66,6 +66,11 @@ export function coveredRange(note: Pick<ReviewNote, 'side' | 'start' | 'end'>, s
   return from < to ? [from, to] : null
 }
 
+/** The side a note stands on in the diff shown: the old one when the view rewrote the lines of a new-side note. */
+export function placedSide(n: Pick<ReviewNote, 'side' | 'changedHere'>): NoteSide {
+  return n.changedHere ? 'old' : n.side
+}
+
 /** The threads the Notes button counts: those not resolved. */
 export function active(notes: ReviewNote[]): ReviewNote[] {
   return notes.filter((n) => n.resolvedAt === undefined)

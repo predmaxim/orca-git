@@ -1,5 +1,5 @@
 // The log and the Diff tab use the absolute git worktree root. Linked worktrees have distinct roots.
-import type { LogFilter } from '../shared/protocol.ts'
+import type { LogFilter, ReviewView } from '../shared/protocol.ts'
 
 export type FileSearch = Pick<LogFilter, 'text' | 'regex' | 'matchCase'>
 
@@ -14,6 +14,8 @@ export interface PanelView {
   file: string | null
   scroll?: number
   closedFolders?: string[]
+  /** The commit or run a review shows; absent: the whole branch. */
+  view?: ReviewView
 }
 
 const key = (root: string, branch?: string) => branch === undefined ? 'git-log.view.' + root : 'git-log.review-view.' + JSON.stringify([root, branch])
@@ -47,7 +49,8 @@ export function readView(root: string, branch?: string): PanelView | null {
       depth: Number.isSafeInteger(view.depth) && view.depth > 0 ? view.depth : 0,
       file: typeof view.file === 'string' ? view.file : null,
       scroll: Number.isFinite(view.scroll) && view.scroll > 0 ? view.scroll : 0,
-      closedFolders: strings(view.closedFolders)
+      closedFolders: strings(view.closedFolders),
+      ...(hash(view.view?.from) && hash(view.view?.to) ? { view: { from: view.view.from, to: view.view.to } } : {})
     }
   } catch {
     return null

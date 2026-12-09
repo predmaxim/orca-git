@@ -5,12 +5,33 @@ async function run() {
   document.body.append(box)
   const note = {path:'a.txt', blob:'b'.repeat(40), rev:'a'.repeat(40), side:'new', start:{line:1,col:0}, end:{line:1,col:1}, quote:'x', createdAt:1, messages:[{id:'m',author:'user',body:'why?',at:1}]}
   const file = {path:'a.txt', status:'A', to:note.rev, from:'c'.repeat(40), newBlob:note.blob}
+  const from = 'f'.repeat(40), to = 'e'.repeat(40)
+  const viewFile = {path:'b.txt', status:'M', from, to, oldBlob:'1'.repeat(40), newBlob:'2'.repeat(40)}
+  const at = (line) => ({start:{line,col:0}, end:{line,col:1}})
+  // In a view: one note its commit rewrote, one outdated in the branch and never sent, one the view does not show.
+  const viewNotes = [
+    {...note, id:'here', path:'b.txt', blob:viewFile.newBlob, reviewPath:'b.txt', changedHere:true, ...at(3)},
+    {...note, id:'late', path:'b.txt', blob:viewFile.newBlob, reviewPath:'b.txt', outdated:true, changedBy:'b'.repeat(40), ...at(5)},
+    {...note, id:'elsewhere', path:'c.txt'}
+  ]
   const calls = []
   window.orca = {locale:'en', host:{has:()=>false}, plugin:{request:async(name,input) => {
     calls.push([name,input])
+    if (name==='range.diff' && input.path==='b.txt') return {path:'b.txt',hunks:[{oldStart:1,newStart:1,section:'',text:' a\n b\n-c\n+C\n d\n e'}]}
     if (name==='range.diff') return {path:file.path,hunks:[{oldStart:0,newStart:1,section:'',text:'+x'}]}
-    if (name==='notes.review') return {notes:[{...note,id:'current',reviewPath:file.path},{...note,id:'old',outdated:true}],legacy:[{...note,id:'legacy'}]}
-    if (name==='drafts.place' || name==='drafts.paths') return []
+    if (name==='notes.review' && input.view) return {notes:viewNotes,legacy:[]}
+    // notes.open shows the outdated note in its original context: no labels of a view there.
+    // A whole-branch tab on a HEAD the branch has grown past: the worker refuses it until it builds the tab anew.
+    if ((name==='notes.review' || name==='drafts.place') && input.root==='/stale') throw Error('The review changed. Refresh it to see the current changes.')
+    if (name==='notes.review' && input.root==='/broken') throw Error('disk full')
+    if (name==='review.diffRefresh') return {ok:true}
+    if (name==='notes.review' && input.root==='/hist') return {notes:[{...note,id:'src',outdated:true,changedBy:'b'.repeat(40)}],legacy:[]}
+    // The outdated thread went out once: Send all leaves it to its own button.
+    if (name==='notes.review') return {notes:[{...note,id:'current',reviewPath:file.path},{...note,id:'old',outdated:true,messages:[{id:'s',author:'user',body:'first',at:0,sentAt:1},...note.messages]}],legacy:[{...note,id:'legacy'}]}
+    if (name==='drafts.place') return input.anchors.map(() => ({}))
+    if (name==='drafts.paths') return []
+    if (name==='notes.add') return {ok:true, note:{...note,...input.draft,id:'added',messages:[{id:'n',author:'user',body:input.draft.body,at:2}]}}
+    if (name==='review.whole') return {ok:true}
     if (name==='notes.agent') return {agent:'test-agent'}
     if (name==='notes.send') return {ok:true,review:'review-id',to:'same'}
     if (name==='notes.include') return {ok:true, note:{...note,id:'legacy',branch:'topic'}}
@@ -62,5 +83,76 @@ async function run() {
   for (const b of box.querySelectorAll('.seg button')) b.click()
   expect(!layoutError, 'layout hotkeys and buttons must work on empty reviews: '+layoutError)
   empty.dispose()
+
+  // A commit view: its caption, the notes where the view places them, threads it does not show, and never-sent outdated ones in Send all.
+  localStorage.setItem('git-log.drafts./view', JSON.stringify([{key:'d1', branch:'topic', version:to, anchor:{...note, path:'other.txt'}, text:'kept', start:'', images:[]}]))
+  calls.length = 0
+  const commit = mountDiff(box, {...options, root:'/view', mode:'split', review:true, branch:'topic', head:to, files:[viewFile], view:{from, to, hashes:[to], subject:'Fix parser', count:1}})
+  await frame()
+  await frame()
+  const input = (name) => calls.filter(([n]) => n===name).map(([,i]) => i)
+  const viewOnly = JSON.stringify({from, to})
+  expect(box.querySelector('.diff-header').textContent.includes('eeeeeeee «Fix parser»'), 'the header names the commit of the view')
+  const card = (id) => [...box.querySelectorAll('.d-note')].find(el => el.dataset.id===id)
+  const here = card('here')
+  const cells = here?.closest('.d-row.d-notes')?.children
+  expect(here && cells?.[1].contains(here) && here.textContent.includes('Changed in this commit') && here.textContent.includes('Line 3 · old'), 'a note the commit rewrote stands in the old column with its label')
+  expect(card('late')?.textContent.includes('Outdated · changed in bbbbbbbb'), 'an outdated note in the view names the commit that changed it')
+  expect(!card('elsewhere'), 'a thread the view does not show has no card')
+  expect(input('notes.review').every(i => JSON.stringify(i.view)===viewOnly) && input('notes.review').length, 'notes.review got the view')
+  expect(input('drafts.place').some(i => JSON.stringify(i.view)===viewOnly && i.anchors[0].version===to), 'drafts.place got the view and the version of the draft')
+  expect(box.querySelector('.primary .review-count')?.textContent==='3', 'Send counts a never-sent outdated thread')
+  box.querySelector('.primary.review-btn').click()
+  await frame()
+  document.querySelector('[role=menuitem]').click()
+  await frame()
+  expect(JSON.stringify(sent().at(-1)?.ids.slice().sort())==='["elsewhere","here","late"]' && !sent().at(-1)?.outdated, 'Send all left out a never-sent outdated thread')
+  box.querySelector('.review-btn').click()
+  await frame()
+  const other = [...document.querySelectorAll('.notes-list .notes-item')].find(el => el.textContent.includes('c.txt'))
+  expect(other?.textContent.includes('Not in this view'), 'a thread not in this view says so in the list')
+  const listed = (text) => [...document.querySelectorAll('.notes-list .notes-item')].find(el => el.querySelector('.path')?.textContent===text)
+  expect(listed('b.txt:3')?.textContent.includes('old'), 'the list names the side a view placed a note on')
+  expect(listed('b.txt:5')?.textContent.includes('Outdated · changed in bbbbbbbb'), 'the Outdated group names the commit that changed the lines')
+  other.querySelector('.notes-open').click()
+  await frame()
+  expect(calls.some(([name, i]) => name==='review.whole' && i.root==='/view' && i.id==='elsewhere'), 'a click on a thread not in this view opens it in the whole branch')
+  const cell = box.querySelector('.diff-lines .d-code[data-new="3"]')
+  box.querySelector('.diff-lines').dataset.pick = 'new'
+  const range = document.createRange()
+  range.selectNodeContents(cell)
+  getSelection().removeAllRanges()
+  getSelection().addRange(range)
+  expect(commit.notes.addFromSelection(), 'a selection in the view opens the editor')
+  const area = box.querySelector('textarea')
+  area.value = 'look'
+  area.dispatchEvent(new Event('input', {bubbles:true}))
+  const kept = JSON.parse(localStorage.getItem('git-log.drafts./view')).find(d => d.text==='look')
+  expect(kept?.version===to, 'a draft typed in a view keeps the version it was typed on')
+  area.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}))
+  await frame()
+  expect(input('notes.add').length===1 && JSON.stringify(input('notes.add')[0].view)===viewOnly, 'notes.add got the view')
+  commit.dispose()
+  const hist = mountDiff(box, {...options, root:'/hist', review:true, branch:'topic', head:file.to, historical:true, source:'src'})
+  await frame()
+  await frame()
+  const source = box.querySelector('.d-note[data-id="src"]')
+  expect(source && !source.textContent.includes('changed in') && !source.textContent.includes('Outdated'), 'the original context of a note shows no labels of a view')
+  hist.dispose()
+  localStorage.setItem('git-log.drafts./stale', JSON.stringify([{key:'s1', branch:'topic', version:file.to, anchor:{...note}, text:'kept', start:'', images:[]}]))
+  calls.length = 0
+  const stale = mountDiff(box, {...options, root:'/stale', review:true, branch:'topic', head:file.to})
+  await frame()
+  await frame()
+  const notesButton = () => box.querySelector('.review-btn:not(.primary)')
+  expect(notesButton() && !notesButton().classList.contains('notes-warn') && !notesButton().title.includes('could not be loaded'), 'a tab on an older HEAD says nothing until it is built anew: ' + notesButton()?.title)
+  expect(calls.some(([name, i]) => name==='drafts.place' && i.root==='/stale'), 'the stale tab placed its draft')
+  expect(calls.some(([name, i]) => name==='review.diffRefresh' && i.root==='/stale' && !('view' in i)), 'a tab on an older HEAD asks to be built anew')
+  stale.dispose()
+  const broken = mountDiff(box, {...options, root:'/broken', review:true, branch:'topic', head:file.to})
+  await frame()
+  await frame()
+  expect(notesButton()?.classList.contains('notes-warn') && notesButton().title.includes('could not be loaded: disk full'), 'another failure is still told: ' + notesButton()?.title)
+  broken.dispose()
 }
 run().then(()=>fetch('/result',{method:'POST',body:'ok'}),error=>fetch('/result',{method:'POST',body:String(error.stack)}))

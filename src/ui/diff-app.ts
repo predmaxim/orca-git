@@ -101,7 +101,7 @@ async function show(): Promise<void> {
     const scroll = !reveal && left?.open === state.open && left.index === state.index && left.whole === wholeFile && typeof left.top === 'number' ? left.top : undefined
     view = mountDiff(app, {
       root: state.root,
-      review: state.review, branch: state.branch, head: state.head, historical: state.historical, source: state.reveal, list: state.list, reason: state.reason,
+      review: state.review, branch: state.branch, head: state.head, view: state.view, historical: state.historical, source: state.reveal, list: state.list, reason: state.reason,
       files: state.files,
       index: state.index,
       mode: prefs.diffMode ?? (innerWidth < 1100 ? 'unified' : 'split'),

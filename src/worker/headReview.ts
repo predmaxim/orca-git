@@ -1,8 +1,10 @@
 import { t } from '../shared/i18n.ts'
-import type { HeadReview, ReviewCursor, ReviewPage } from '../shared/protocol.ts'
+import { REVIEW_CHAIN } from '../shared/notes.ts'
+import type { HeadReview, ReviewCursor, ReviewPage, ReviewView } from '../shared/protocol.ts'
 import { buildFileTree, orderedFiles } from '../shared/filetree.ts'
 import type { Git } from './git.ts'
 import { parseRaw } from './log.ts'
+import { isAncestor } from './notePlace.ts'
 
 /** null for a missing ref. A killed git is a read error, even if a fallback ref exists. */
 async function ref(git: Git, args: string[]): Promise<string | null> {
@@ -44,15 +46,52 @@ export async function readHeadReview(git: Git): Promise<HeadReview> {
   const snapshot = (async () => {
     const from = await ref(git, ['merge-base', tip, head])
     if (!from) throw new Error(t('reviewNoAncestor', { base }))
-    const [log, files] = await Promise.all([
+    const [log, chain, files] = await Promise.all([
       git.out(['rev-list', head, '^' + tip, '--']),
+      // shortcut: the first-parent chain stops at REVIEW_CHAIN commits, more than a review holds; past it the panel falls back to its log rows.
+      git.out(['rev-list', '--first-parent', `--max-count=${REVIEW_CHAIN}`, head, '^' + tip, '--']),
       reviewFilesBetween(git, from, head)
     ])
-    return { branch, base, head, from, hashes: log.trim().split('\n').filter(Boolean), files }
+    return { branch, base, head, from, hashes: log.trim().split('\n').filter(Boolean), chain: chain.trim().split('\n').filter(Boolean), files }
   })()
   cache.set(git, { key, snapshot })
   try { return await snapshot } catch (error) {
     if (cache.get(git)?.snapshot === snapshot) cache.delete(git)
+    throw error
+  }
+}
+
+const views = new WeakMap<HeadReview, { key: string; shown: Promise<HeadReview | null> }>()
+/**
+ * `review` showing the view `view`: its files and commits. null for anything but `{from, to}` of 40 hex with `to` a commit of
+ * the branch and `from` an ancestor of `to`: `from` itself is not checked against the branch, since the first parent of a
+ * commit after a merge of the base is neither in it nor its merge base. The same object for the same view of the same review.
+ */
+export async function readReviewView(git: Git, review: HeadReview, view: unknown): Promise<HeadReview | null> {
+  const { from, to } = (view ?? {}) as Partial<ReviewView>
+  const hex = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value)
+  if (!hex(from) || !hex(to) || !review.hashes.includes(to)) return null
+  const key = from + to
+  const cached = views.get(review)
+  if (cached?.key === key) return cached.shown
+  const shown = (async () => {
+    if ((await isAncestor(git, from, to)) !== true) return null
+    const [log, files] = await Promise.all([git.out(['rev-list', '--max-count=8001', to, '^' + from, '--']), reviewFilesBetween(git, from, to)])
+    const hashes = log.trim().split('\n').filter(Boolean)
+    // shortcut: a view of more than 8000 commits is not shown; page its commits when one is needed.
+    if (hashes.length > 8000) return null
+    const subject = hashes.length === 1 ? (await git.out(['log', '-1', '--encoding=UTF-8', '--format=%s', to, '--'])).trim() : undefined
+    return { ...review, files, view: { from, to, hashes, ...(subject === undefined ? {} : { subject }) } }
+  })()
+  views.set(review, { key, shown })
+  // A refusal of git (a commit it no longer has, say) may pass, so neither it nor an error is kept.
+  const forget = () => { if (views.get(review)?.shown === shown) views.delete(review) }
+  try {
+    const result = await shown
+    if (!result) forget()
+    return result
+  } catch (error) {
+    forget()
     throw error
   }
 }
@@ -62,10 +101,13 @@ export function reviewPage(review: HeadReview, id: string, cursor?: ReviewCursor
   let h = cursor?.hashes ?? 0
   let f = cursor?.files ?? 0
   if (![h, f].every(n => Number.isSafeInteger(n) && n >= 0) || h > review.hashes.length || f > review.files.length) throw new Error(t('reviewRangeChanged'))
-  const hashes = review.hashes.slice(h, h + 8000)
+  // The view and the first-parent chain go with the first page only, in place of branch hashes: at most 16000 hashes a page.
+  const view = cursor ? undefined : review.view
+  const chain = cursor ? undefined : review.chain
+  const hashes = review.hashes.slice(h, h + Math.max(0, Math.min(8000, 16000 - (view?.hashes.length ?? 0) - (chain?.length ?? 0))))
   h += hashes.length
   const files = []
-  let size = Buffer.byteLength(JSON.stringify(hashes))
+  let size = Buffer.byteLength(JSON.stringify([hashes, view ?? null, chain ?? null]))
   while (f < review.files.length) {
     size += Buffer.byteLength(JSON.stringify(review.files[f])) + 1
     if (size > 900_000) break
@@ -73,5 +115,5 @@ export function reviewPage(review: HeadReview, id: string, cursor?: ReviewCursor
   }
   if (!hashes.length && !files.length && f < review.files.length) throw new Error(t('reviewPathTooLarge'))
   const next = h < review.hashes.length || f < review.files.length ? { id, hashes: h, files: f } : undefined
-  return { branch: review.branch, base: review.base, head: review.head, from: review.from, hashes, files, ...(next ? { next } : {}) }
+  return { branch: review.branch, base: review.base, head: review.head, from: review.from, hashes, files, ...(view ? { view } : {}), ...(chain ? { chain } : {}), ...(next ? { next } : {}) }
 }
