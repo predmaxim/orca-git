@@ -60,7 +60,7 @@
     Возврат: `{...n, ...(outdated ? {outdated: true} : {}), ...placement}`. `legacy` — как сейчас.
   - `changedBy(git, notes: ReviewNote[], head: string, cache): Promise<Map<string, string>>` — только для `outdated && side === 'new'` с `noteVersion`. Одна команда на заметку: `git log --encoding=UTF-8 --format=%H --raw --no-abbrev -z -M --diff-merges=first-parent --ancestry-path <head> ^<version> -- :(literal)<path>` (разбор записей — как `src/worker/noteCommit.ts:15-46`). Идти от новых к старым; первый коммит, где `carryOnto(note.blob → oldBlob)` есть, а `newBlob` нет или перенос не удался, — Y. Код git ≠ 0 или нет такого коммита — заметки нет в ответе. Для `side === 'old'` Y не ищется (shortcut: заметка удаления получает «Устарела» без коммита; искать Y для неё, когда это попросят).
 
-- [ ] **Step 1: Write the failing tests** в `notePlace.test.ts` (LF-часть), helper `repo()` из файла (:23): ветка `main`, коммиты `A` (добавляет a.txt с SIX), `B` (переписывает строку 3), `C` (меняет другой файл b.txt), `D` (возвращает строку 3 как в A — только в последнем тесте). Файлы вида — `reviewFilesBetween(git, from, to)` из `./headReview.ts`.
+- [x] **Step 1: Write the failing tests** в `notePlace.test.ts` (LF-часть), helper `repo()` из файла (:23): ветка `main`, коммиты `A` (добавляет a.txt с SIX), `B` (переписывает строку 3), `C` (меняет другой файл b.txt), `D` (возвращает строку 3 как в A — только в последнем тесте). Файлы вида — `reviewFilesBetween(git, from, to)` из `./headReview.ts`.
 
 ```ts
 test('a commit view shows a note on its own commit and hides it on an older one', async () => {
@@ -82,10 +82,10 @@ test('a note with a broken range falls back to rev', async () => {
 })
 ```
 
-- [ ] **Step 2: Run tests, see them fail** (`isAncestor`/`changedBy`/`view` нет).
-- [ ] **Step 3: Implement** типы в protocol.ts и функции выше в notePlace.ts. Кэш для `changedBy` не нужен (вызывается только для устаревших при `notes.review` и отправке).
-- [ ] **Step 4: Run the whole suite**, все прежние 461 + новые проходят.
-- [ ] **Step 5: Commit** `git add src/shared/protocol.ts src/worker/notePlace.ts src/worker/notePlace.test.ts && git commit -m "Place review notes in a commit view: not before the version they were written on, on the old side when the view rewrote them, and name the commit that outdated a note"`
+- [x] **Step 2: Run tests, see them fail** (`isAncestor`/`changedBy`/`view` нет).
+- [x] **Step 3: Implement** типы в protocol.ts и функции выше в notePlace.ts. Кэш для `changedBy` не нужен (вызывается только для устаревших при `notes.review` и отправке).
+- [x] **Step 4: Run the whole suite**, все прежние 461 + новые проходят.
+- [x] **Step 5: Commit** `git add src/shared/protocol.ts src/worker/notePlace.ts src/worker/notePlace.test.ts && git commit -m "Place review notes in a commit view: not before the version they were written on, on the old side when the view rewrote them, and name the commit that outdated a note"`
 
 ### Task 2: Вид в worker: снимок, заметки, черновики, проверка HEAD
 
@@ -119,7 +119,7 @@ test('a note with a broken range falls back to rev', async () => {
   - `notes.add`: файлы для сверки якоря — у вида `readReviewView(...).files` и `range = {from: view.from, to: view.to}`; без вида — `head === review.head ? review.files : await reviewFilesBetween(git, review.from, head)` и `range = {from: review.from, to: head}`. Невалидный вид или нет файла — `reviewRangeChanged`.
   - `drafts.place` с `view`: место по файлам вида; черновик с `version` (40 hex) скрыт (`{branch}` без `at`), если `view.to !== version` и `isAncestor(view.to, version) === true`.
 
-- [ ] **Step 1: Write the failing tests** в `headReview.test.ts`, helpers `fixture()`, `host()`, `base(root)` из файла (ветка `feature` от `HEAD~2`, затем коммиты в тесте):
+- [x] **Step 1: Write the failing tests** в `headReview.test.ts`, helpers `fixture()`, `host()`, `base(root)` из файла (ветка `feature` от `HEAD~2`, затем коммиты в тесте):
 
 ```ts
 test('a view snapshot lists the files of one commit and of a run', async () => {
@@ -151,10 +151,10 @@ test('drafts.place in a view hides a draft typed on a newer version', async () =
 })
 ```
 
-- [ ] **Step 2: Run tests, see them fail.**
-- [ ] **Step 3: Implement** по Interfaces. Строки `docs/git-safety.md`: 78 — `isAncestor` в `reviewThreads`/`readReviewView`; 79 — `rev-list <to> ^<from>` и `log -1 --format=%s <to>` в `readReviewView`; 80 — `changedBy` (`log --ancestry-path … -- :(literal)<path>`). Формат строк — как 75 и 77.
-- [ ] **Step 4: Run the whole suite.**
-- [ ] **Step 5: Commit** `git add -A src docs/git-safety.md && git commit -m "Let the worker show, place notes on and save notes to a view of one commit or a run, and accept a shown HEAD the branch has grown past"`
+- [x] **Step 2: Run tests, see them fail.**
+- [x] **Step 3: Implement** по Interfaces. Строки `docs/git-safety.md`: 78 — `isAncestor` в `reviewThreads`/`readReviewView`; 79 — `rev-list <to> ^<from>` и `log -1 --format=%s <to>` в `readReviewView`; 80 — `changedBy` (`log --ancestry-path … -- :(literal)<path>`). Формат строк — как 75 и 77.
+- [x] **Step 4: Run the whole suite.**
+- [x] **Step 5: Commit** `git add -A src docs/git-safety.md && git commit -m "Let the worker show, place notes on and save notes to a view of one commit or a run, and accept a shown HEAD the branch has grown past"`
 
 ### Task 3: Вкладка Diff в worker, отправка и текст для агента
 
@@ -178,7 +178,7 @@ test('drafts.place in a view hides a draft typed on a newer version', async () =
   - `sendNotes`: `eligible = !n.outdated || allowOutdated || neverSent(n)`; перед `writeReview` — `changedBy` для устаревших, поле `changedBy` на объекте заметки. Отправка не падает, если HEAD сдвинулся во время неё (сделано в Task 2 через `checkedReview`), проверка `from` остаётся.
   - `notesFile` (review.ts): после строки `Lines:` — `Reviewed in: git diff <range.from>..<range.to> (git log --oneline <range.from>..<range.to>)`, если оба конца 40 hex; после `Outdated:` — `Changed by: <Y> (git show <Y> -- <path>)`, если есть `changedBy`. Тема коммита в текст не пишется: команда `git log --oneline` даёт её агенту (отступление от спеки ради одной команды git меньше).
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
 
 ```ts
 // headReview.test.ts
@@ -199,10 +199,10 @@ test('send all takes an outdated thread that was never sent', async () => {
 test('reveal.take gives the commit's first parent', async () => { /* parent === rev-parse hash^1 */ })
 ```
 
-- [ ] **Step 2: Run tests, see them fail.**
-- [ ] **Step 3: Implement** по Interfaces.
-- [ ] **Step 4: Run the whole suite.**
-- [ ] **Step 5: Commit** `git add -A src && git commit -m "Show a review view in the Diff tab without rebuilding it on new commits, send never-sent outdated threads with the commit that changed them, and tell the agent the range a thread was reviewed in"`
+- [x] **Step 2: Run tests, see them fail.**
+- [x] **Step 3: Implement** по Interfaces.
+- [x] **Step 4: Run the whole suite.**
+- [x] **Step 5: Commit** `git add -A src && git commit -m "Show a review view in the Diff tab without rebuilding it on new commits, send never-sent outdated threads with the commit that changed them, and tell the agent the range a thread was reviewed in"`
 
 ### Task 4: Вкладка Diff: вид, метки, «Не в этом виде», отправка
 
@@ -237,7 +237,7 @@ test('reveal.take gives the commit's first parent', async () => { /* parent === 
   - Отправка: `openSend` и счётчик `syncCount` (:346) берут `notes.filter(n => !n.outdated || neverSent(n))`; счётчик активных (:339) не меняется.
   - Черновик: `ReviewDraft.version?: string` = `options.view?.to ?? options.head`, пишется в `keepDraft` и в отделённый черновик (:611), уходит в `placeDrafts`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
 
 ```js
 // test/review-diff.js — новый mountDiff с view {from, to} и state.view {count: 1, subject: 'Fix parser'}
@@ -253,10 +253,10 @@ test('reveal.take gives the commit's first parent', async () => { /* parent === 
 // notemodel.test.ts: placedSide; neverSent (импорт из shared/notes.ts)
 ```
 
-- [ ] **Step 2: Run tests, see them fail.**
-- [ ] **Step 3: Implement** по Interfaces; вид меток — навык `orca-plugin-ui`.
-- [ ] **Step 4: Run the whole suite.**
-- [ ] **Step 5: Commit** `git add -A src test && git commit -m "Show the review view in the Diff tab: its caption, notes placed on the old side when the view rewrote them, outdated notes with the commit that changed them, threads not in this view opening the whole branch, and never-sent outdated threads in Send all"`
+- [x] **Step 2: Run tests, see them fail.**
+- [x] **Step 3: Implement** по Interfaces; вид меток — навык `orca-plugin-ui`.
+- [x] **Step 4: Run the whole suite.**
+- [x] **Step 5: Commit** `git add -A src test && git commit -m "Show the review view in the Diff tab: its caption, notes placed on the old side when the view rewrote them, outdated notes with the commit that changed them, threads not in this view opening the whole branch, and never-sent outdated threads in Send all"`
 
 ### Task 5: Панель: выбор вида, плашка, восстановление, команда Workflow
 
@@ -285,7 +285,7 @@ test('reveal.take gives the commit's first parent', async () => { /* parent === 
   - Событие `review.view` (рядом с `:2116`): для текущего `repo.root` — `reviewView = null`, `viewBase = null`, `loadReviewFiles()`; вкладку не трогать (её открыл worker).
   - `start()` с reveal: прочитать режим `api.reviewMode(root)`; если включён и `reveal.parent` есть — `api.reviewSnapshot(root)`, хеш в `hashes` → остаться в ревью, `reviewView = {from: parent, to: hash}`, раскрыть «Коммиты», `revealCommit(hash)`. Иначе — как сейчас.
 
-- [ ] **Step 1: Write the failing tests** — `test/commit-view.js` по образцу `test/panel-selection.js` (bridge, `until`, `mouse`, `file`): строки журнала с настоящими `parents`, `from` снимка вне `hashes`, ответ `review.snapshot` по `view` (файлы коммита, `view.hashes`), запись входов `review.diffRefresh` и `review.diffOpen`.
+- [x] **Step 1: Write the failing tests** — `test/commit-view.js` по образцу `test/panel-selection.js` (bridge, `until`, `mouse`, `file`): строки журнала с настоящими `parents`, `from` снимка вне `hashes`, ответ `review.snapshot` по `view` (файлы коммита, `view.hashes`), запись входов `review.diffRefresh` и `review.diffOpen`.
 
 ```js
 // 1. click a branch commit → review.snapshot got view {from: parents[0], to: hash}; Files summary names the commit; Whole branch visible; row has class in-view
@@ -302,17 +302,17 @@ test('reveal.take gives the commit's first parent', async () => { /* parent === 
 ```
 Обновить `test/panel-selection.js:196-208`: клик по коммиту ветки теперь ставит вид; проверку «файл ветки остаётся после нового HEAD» делать без клика по коммиту.
 
-- [ ] **Step 2: Run tests, see them fail.**
-- [ ] **Step 3: Implement** по Interfaces; вид рамки, плашки и кнопки — навык `orca-plugin-ui`.
-- [ ] **Step 4: Run the whole suite.**
-- [ ] **Step 5: Commit** `git add -A src test && git commit -m "Pick a review view by clicking a branch commit or a run with Shift, keep it while the agent commits with a banner to show new commits, restore it per branch, and open a commit the Workflow plugin asks for in its view"`
+- [x] **Step 2: Run tests, see them fail.**
+- [x] **Step 3: Implement** по Interfaces; вид рамки, плашки и кнопки — навык `orca-plugin-ui`.
+- [x] **Step 4: Run the whole suite.**
+- [x] **Step 5: Commit** `git add -A src test && git commit -m "Pick a review view by clicking a branch commit or a run with Shift, keep it while the agent commits with a banner to show new commits, restore it per branch, and open a commit the Workflow plugin asks for in its view"`
 
 ### Task 6: Документация и приёмка
 
 **Files:**
 - Modify: `README.md` (раздел режима ревью), `docs/superpowers/specs/2026-11-28-head-review-mode-design.md` (пометка о заменённых решениях), `docs/superpowers/specs/2026-12-08-commit-review-design.md` (статус: реализовано, ветка, коммиты)
 
-- [ ] **Step 1: README** — выбор коммита и Shift-диапазона в «Ревью», «Вся ветка» и Esc, плашка «Новый коммит», метки «Изменено в этом коммите», «Устарела · изменено в Y», «Не в этом виде», «Отправить всё» с никогда не отправленными устаревшими, команда Workflow в ревью. Английский, стиль соседних пунктов.
-- [ ] **Step 2: Спека 2026-11-28** — одна строка в разделах «Какие изменения видны» и «Комментарии»: решения «выбор строки не меняет объём ревью» и «команда Workflow открывает журнал» заменены спекой 2026-12-08 (ссылка).
-- [ ] **Step 3: Run** `systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 -- orca plugin test .` → 0 fail; `orca plugin validate .` и `orca plugin check .` → без ошибок.
-- [ ] **Step 4: Commit** `git add README.md docs && git commit -m "Describe reviewing single commits and runs in the README and mark the replaced head review decisions"`
+- [x] **Step 1: README** — выбор коммита и Shift-диапазона в «Ревью», «Вся ветка» и Esc, плашка «Новый коммит», метки «Изменено в этом коммите», «Устарела · изменено в Y», «Не в этом виде», «Отправить всё» с никогда не отправленными устаревшими, команда Workflow в ревью. Английский, стиль соседних пунктов.
+- [x] **Step 2: Спека 2026-11-28** — одна строка в разделах «Какие изменения видны» и «Комментарии»: решения «выбор строки не меняет объём ревью» и «команда Workflow открывает журнал» заменены спекой 2026-12-08 (ссылка).
+- [x] **Step 3: Run** `systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 -- orca plugin test .` → 0 fail; `orca plugin validate .` и `orca plugin check .` → без ошибок.
+- [x] **Step 4: Commit** `git add README.md docs && git commit -m "Describe reviewing single commits and runs in the README and mark the replaced head review decisions"`
