@@ -851,6 +851,7 @@ test('without the CLI on PATH only terminal agents are listed, and the answer sa
     const answer = (await worker.request('notes.sessionAgents', { root })) as any
     assert.equal(answer.cli, false)
     assert.deepEqual(answer.agents.map((a: any) => a.kind), ['terminal'])
+    assert.ok(worker.logs.some((line) => line.includes('Orca CLI') && line.includes('not found')), worker.logs.join('\n'))
   } finally {
     process.env.PATH = saved
   }
@@ -946,5 +947,6 @@ test('an Orca CLI that cannot send to a chat lists no chats, and the answer says
     const root = fixture()
     const worker = await mountWorker(main, { host: host(root, { 'agents.list': listed('done') }) })
     assert.deepEqual(await worker.request('notes.sessionAgents', { root }), { cli: false, agents: [{ kind: 'terminal', id: 't-1', agent: 'claude', title: '', free: true }] })
+    assert.ok(worker.logs.some((line) => line.includes('orca-ide') && line.includes('Unknown command: agent send')), worker.logs.join('\n'))
   })
 })

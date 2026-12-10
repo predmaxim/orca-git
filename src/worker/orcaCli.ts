@@ -67,9 +67,10 @@ export async function listChats(cli: string, workspacePath: string, timeoutMs = 
   return error ? [] : parseChats(stdout)
 }
 
-/** Whether the CLI `cli` has `agent send` (Orca 1.4.271's has not; an old registration in `~/.local/bin` can still point at one). */
-export async function canSendToChat(cli: string, timeoutMs = 5000): Promise<boolean> {
-  return (await run(cli, ['agent', 'send', '--help'], timeoutMs)).error === null
+/** Why the CLI `cli` cannot send to a chat (Orca 1.4.271's has no `agent send`; an old registration in `~/.local/bin` can still point at one), or null when it can. */
+export async function chatSendRefusal(cli: string, timeoutMs = 5000): Promise<string | null> {
+  const { error, stdout, stderr } = await run(cli, ['agent', 'send', '--help'], timeoutMs)
+  return error ? cliFailure(stdout, stderr, error) : null
 }
 
 // shortcut: no host API sends to a chat (stablyai/orca#43729); use it when Orca adds one.
