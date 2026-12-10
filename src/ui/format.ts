@@ -142,3 +142,9 @@ const nodeName = (n: BranchNode) => (n.kind === 'folder' ? n.name : n.label)
 
 /** The name of a `git diff --name-status` letter, if it is one Git Log knows. */
 export const statusName = (letter: string): string | undefined => (/^[AMDRCTU]$/.test(letter) ? t(`status${letter}` as MessageKey) : undefined)
+
+/** The branches the log is filtered to after a click on `full`: alone, or none when it was the only one; with `add` (Ctrl or Cmd held) added or taken out, as in WebStorm. */
+export function branchFilter(current: string[], full: string, add: boolean): string[] {
+  if (add) return current.includes(full) ? current.filter((b) => b !== full) : [...current, full]
+  return current.length === 1 && current[0] === full ? [] : [full]
+}

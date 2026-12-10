@@ -651,11 +651,6 @@ input[type='radio'] {
   padding-left: 6px;
 }
 
-.node-row .track {
-  color: var(--muted-fg);
-  font-size: 12px;
-}
-
 .node-row.group > .label {
   font-weight: 500;
 }

@@ -11,7 +11,7 @@ import { askCheckout, askName, askPatch, askRebasePlan, askReset, busy, confirm,
 import { append, h, icon } from './dom.ts'
 import { createFilterBar } from './filters.ts'
 import { KEYS, withKey, type KeyScope } from './keys.ts'
-import { reachableFrom, refLabels, relativeDate, fullDate, shortHash } from './format.ts'
+import { branchFilter, reachableFrom, refLabels, relativeDate, fullDate, shortHash } from './format.ts'
 import { computeGraph, graphSvg, NARROW_LANE_WIDTH, ROW_HEIGHT, TWO_LINE_NODE_Y, type GraphRow } from './graph.ts'
 import { showMenu, type MenuEntry } from './menu.ts'
 import { mountPanelKeys } from './panelkeys.ts'
@@ -1056,7 +1056,7 @@ function renderTree(): void {
       },
       select: (hash) => void jumpTo(hash),
       revealed,
-      filterTo: (full) => !reviewing && applyFilter({ branches: filter.branches?.length === 1 && filter.branches[0] === full ? [] : [full] }),
+      filterTo: (full, add) => !reviewing && applyFilter({ branches: branchFilter(filter.branches ?? [], full, add === true) }),
       menu: (event, ref) => branchMenu(event, ref)
     },
     treeSearch.value
