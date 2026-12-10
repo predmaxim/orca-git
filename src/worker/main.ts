@@ -27,7 +27,7 @@ import { browseSkills, checkSkills, listSkills, saveSkills, skillPathAbs, skills
 import { createPatch } from './patch.ts'
 import { checkPush, runPush } from './push.ts'
 import { gitTooOld } from './rebase.ts'
-import { AGENT_KIND, CHAT_ID, listChats, oneLine, orcaCliPath, sendToChat } from './orcaCli.ts'
+import { AGENT_KIND, canSendToChat, CHAT_ID, listChats, oneLine, orcaCliPath, sendToChat } from './orcaCli.ts'
 import { watchRepo, type RepoWatcher } from './watch.ts'
 
 let orcaApi: OrcaWorkerApi
@@ -1083,6 +1083,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   }
 
+  /** Orca's CLI on PATH when it can send to a chat, else null. */
+  const chatCli = async (): Promise<string | null> => {
+    const cli = orcaCliPath()
+    return cli && (await canSendToChat(cli)) ? cli : null
+  }
+
   /** The chats of the workspace that holds `key`, through Orca's CLI `cli`; none without it or a workspace. */
   const sessionChats = async (key: string, cli: string | null): Promise<SessionAgent[]> => {
     const workspace = cli ? await workspaceFor(orca, key, await gitPath()).catch(() => null) : null
@@ -1091,7 +1097,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   handle('notes.sessionAgents', async ({ root }) => {
     const key = (await gitFor(root)).root
-    const cli = orcaCliPath()
+    const cli = await chatCli()
     return { cli: cli !== null, agents: [...(await sessionChats(key, cli)), ...(await sessionTerminals(key))] }
   })
 
@@ -1123,7 +1129,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const workspace = named ? await workspaceFor(orca, key, await gitPath()) : null
     if (named && !workspace) return { ok: false, reason: t('reviewNoWorkspace') }
     // The agent of the session as it is listed now: one that closed since the menu opened takes nothing.
-    const cli = session && session.kind === 'chat' ? orcaCliPath() : null
+    const cli = session && session.kind === 'chat' ? await chatCli() : null
     const listed = session ? (session.kind === 'chat' ? await sessionChats(key, cli) : await sessionTerminals(key)).find((a) => a.kind === session.kind && a.id === session.id) : undefined
     if (session && !listed) return { ok: false, reason: t('reviewSessionGone') }
     await exclude(git, key, '.orca-git-log/')

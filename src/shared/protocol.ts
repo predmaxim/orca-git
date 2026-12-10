@@ -500,6 +500,7 @@ declare module 'orca' {
     'notes.delete': { input: { root: string; ids?: string[]; all?: boolean; branch?: string; head?: string }; output: { ok: boolean; reason?: string } }
     /** The agent that got the repository's last send, when its terminal is open and it is free; null otherwise. */
     'notes.agent': { input: { root: string }; output: { agent: string | null } }
+    /** The main agents of the workspace now; `cli` is false when no Orca CLI on PATH can send to a chat. */
     'notes.sessionAgents': { input: { root: string }; output: { cli: boolean; agents: SessionAgent[] } }
     /** Without `agent`: to the earlier agent, typed into its terminal, when it is free (`done`), else refused. With `agent`: always a new agent of that kind. */
     'notes.send': { input: { root: string; ids: string[]; agent?: string; branch?: string; head?: string; outdated?: boolean; target?: SessionTarget }; output: { ok: true; review: string; to: 'same' | 'new' | 'session' } | { ok: false; reason: string } }

@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { listChats, orcaCliPath, parseChats, sendToChat } from './orcaCli.ts'
+import { canSendToChat, listChats, orcaCliPath, parseChats, sendToChat } from './orcaCli.ts'
 
 /** A stand-in `orca-ide` in a new folder: it logs its arguments (one per line, then `--`) and runs `body`. */
 function fakeCli(body: string): { dir: string; args: () => string[][] } {
@@ -60,4 +60,13 @@ test('a send resolves only when the chat accepted it, and says why otherwise', a
   await assert.rejects(sendToChat(join(refused.dir, 'orca-ide'), id, 'x'), { message: `No agent ${id} on this Orca.` })
   const noisy = fakeCli(`echo 'Orca CLI is not ready; reopen Orca' >&2; exit 1`)
   await assert.rejects(sendToChat(join(noisy.dir, 'orca-ide'), id, 'x'), { message: 'Orca CLI is not ready; reopen Orca' })
+})
+
+test('a CLI that has no agent send, as Orca 1.4.271 has not, cannot send to a chat', async () => {
+  const current = fakeCli('exit 0')
+  assert.equal(await canSendToChat(join(current.dir, 'orca-ide')), true)
+  assert.deepEqual(current.args()[0], ['agent', 'send', '--help'])
+  const old = fakeCli(`echo '{"ok":false,"error":{"code":"invalid_argument","message":"Unknown command: agent send"}}'; exit 1`)
+  assert.equal(await canSendToChat(join(old.dir, 'orca-ide')), false)
+  assert.equal(await canSendToChat(join(fakeCli('exec sleep 5').dir, 'orca-ide'), 200), false)
 })

@@ -803,8 +803,8 @@ const CHAT = 'a43e50f7-338b-4089-a946-da72e88f1202'
 const ACCEPTED = `echo '{"ok":true,"result":{"status":"accepted","receipt":{}}}'`
 /** The shell line that prints `orca agent list --json` with one chat of the workspace. */
 const chatList = (id = CHAT) => `echo '${JSON.stringify({ ok: true, result: { agents: [{ orcaSessionId: id, kind: 'chat', agent: 'claude', state: 'working', title: 'fix the parser', updatedAt: 1 }] } })}'`
-/** A stand-in CLI body that answers `agent list` and `agent send` with the given shell lines. */
-const cliAnswering = ({ list, send }: { list: string; send: string }) => `case "$2" in list) ${list};; send) ${send};; esac`
+/** A stand-in CLI body that answers `agent list`, `agent send --help` (a current CLI by default) and `agent send` with the given shell lines. */
+const cliAnswering = ({ list, send, help = 'exit 0' }: { list: string; send: string; help?: string }) => `case "$2" in list) ${list};; send) if [ "$3" = --help ]; then ${help}; fi; ${send};; esac`
 
 /** Runs `run` with a stand-in `orca-ide` first on PATH; it logs each call's arguments. */
 async function withCli(body: string, run: (args: () => string[][]) => Promise<void>): Promise<void> {
@@ -872,7 +872,7 @@ test('notes sent to a chat go through the CLI, are marked with its kind and keep
     const { note: a } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
     const sent = (await worker.request('notes.send', { root, ids: [a.id], target: { kind: 'chat', id: CHAT } })) as any
     assert.deepEqual([sent.ok, sent.to], [true, 'session'])
-    const send = args().find((call) => call[1] === 'send')!
+    const send = args().find((call) => call[1] === 'send' && call[2] === '--id')!
     assert.deepEqual(send.slice(0, 4), ['agent', 'send', '--id', CHAT])
     assert.ok(send[5].includes(reviewPaths(root, sent.review).notes))
     assert.equal(h.callsOf('terminal.sendText').length + h.callsOf('agent.launch').length, 0)
@@ -938,4 +938,13 @@ test('a target that is not a session agent, or comes with an agent kind, is refu
     assert.equal(answer.ok, false, JSON.stringify(extra))
     assert.ok(answer.reason.startsWith(t('reviewBadAgent', { agent: '' })), answer.reason)
   }
+})
+
+test('an Orca CLI that cannot send to a chat lists no chats, and the answer says so', async () => {
+  const unknown = `echo '{"ok":false,"error":{"code":"invalid_argument","message":"Unknown command: agent send"}}'; exit 1`
+  await withCli(cliAnswering({ list: chatList(), send: unknown, help: unknown }), async () => {
+    const root = fixture()
+    const worker = await mountWorker(main, { host: host(root, { 'agents.list': listed('done') }) })
+    assert.deepEqual(await worker.request('notes.sessionAgents', { root }), { cli: false, agents: [{ kind: 'terminal', id: 't-1', agent: 'claude', title: '', free: true }] })
+  })
 })
