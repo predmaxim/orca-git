@@ -26,6 +26,12 @@ test('a send to a named agent keeps it', async () => {
   isJson(last())
 })
 
+test('a send to a session agent carries its target and no agent', async () => {
+  await api.notesSend('/r', ['a'], 'topic', 'head', undefined, undefined, { kind: 'chat', id: 'a43e50f7-338b-4089-a946-da72e88f1202' })
+  assert.deepEqual(last(), { root: '/r', ids: ['a'], branch: 'topic', head: 'head', target: { kind: 'chat', id: 'a43e50f7-338b-4089-a946-da72e88f1202' }, locale: 'en' })
+  isJson(last())
+})
+
 test('a reply without images has no images key', async () => {
   await api.noteReply('/r', 't', 'text')
   assert.equal('images' in last(), false)

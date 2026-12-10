@@ -49,3 +49,5 @@ Draft, 2026-11-15, not published (the user's decision: write it down, publish la
 3. `agents.list` includes chat sessions with a `sessionId`, and a method such as `agent.send({ terminalId } | { sessionId }, text)` that delivers text the way the notes menu does (waits until the agent is idle). It could sit under a capability like `agent:send`.
 
 **Alternatives considered.** A plugin's trusted worker can run the `orca agent launch` CLI itself, but that goes around the plugin API and its capabilities, and has no way to reach an existing chat.
+
+Update 2026-12-10: the CLI can reach a chat now (`orca agent send <orca_session_id>`, Orca 1.4.304), and Orca documents that a worker keeps `ORCA_USER_DATA_PATH` so its `orca` CLI reaches the running app. The plugin sends review notes to the chats of the workspace that way (the user's decision, 2026-12-10), marked `shortcut:` in `src/worker/orcaCli.ts`; item 3 of the proposal, or stablyai/orca#43729 / #47854, would replace it.

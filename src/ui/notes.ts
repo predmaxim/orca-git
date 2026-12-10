@@ -1,5 +1,5 @@
 // Review notes in the Diff tab: the selection and its button, the editor, the threads under their lines and the list of all notes.
-import type { FileDiff, NoteDraft, NoteImage, NoteMessage, NotePoint, NoteResult, NoteSide, NoteVerdict, ReviewNote, SelectionFile, ViewRange } from '../shared/protocol.ts'
+import type { FileDiff, NoteDraft, NoteImage, NoteMessage, NotePoint, NoteResult, NoteSide, NoteVerdict, ReviewNote, SelectionFile, SessionAgent, SessionTarget, ViewRange } from '../shared/protocol.ts'
 import { t, type MessageKey } from '../shared/i18n.ts'
 import { draftCoordinates, lastAnswer, MAX_BODY, MAX_IMAGES, MAX_QUOTE, MAX_REVIEW_SKILLS, neverSent, noteBlob, noteFileIndex, stateOf, unsentOf } from '../shared/notes.ts'
 import { api, copyText, errorMessage, orca } from './api.ts'
@@ -1175,7 +1175,7 @@ export function mountNotes(options: {
   }
 
   let sending = false
-  async function send(ids: string[], agent?: string, outdated?: boolean): Promise<void> {
+  async function send(ids: string[], agent?: string, outdated?: boolean, target?: SessionTarget): Promise<void> {
     if (sending) return
     sending = true
     if (agent) {
@@ -1184,7 +1184,7 @@ export function mountNotes(options: {
     }
     let reason: string | null = null
     try {
-      const result = await api.notesSend(root, ids, options.branch, options.head, agent, outdated)
+      const result = await api.notesSend(root, ids, options.branch, options.head, agent, outdated, target)
       if (!result.ok) reason = result.reason
     } catch (caught) {
       reason = errorMessage(caught)
@@ -1198,14 +1198,26 @@ export function mountNotes(options: {
     const all = unsent(requested ? [requested] : notes.filter(sendable))
     if (!all.length) return
     // The earlier agent, when its terminal is open and it is free, takes the next messages: no kind to pick.
-    const same = await api.notesAgent(root).then((r) => r.agent, () => null)
+    const [same, session] = await Promise.all([
+      api.notesAgent(root).then((r) => r.agent, () => null),
+      api.notesSessionAgents(root).catch(() => ({ cli: true, agents: [] as SessionAgent[] }))
+    ])
     const kinds = same ? [] : await agents()
     if (!trigger.isConnected || editorOnly()) return
     const here = all.filter(ofFile)
+    // The agents running in the workspace now, main agents only; a terminal one takes the notes only when it is done.
+    const mine = (list: ReviewNote[]): MenuEntry[] => [
+      ...session.agents.map((a): MenuEntry => {
+        const label = t(a.kind === 'chat' ? 'notesSessionChat' : 'notesSessionTerminal', { agent: a.agent, title: a.title })
+        return { label: a.free ? label : t('notesSessionBusy', { label }), disabled: !a.free, run: () => void send(list.map((n) => n.id), undefined, !!requested, { kind: a.kind, id: a.id }) }
+      }),
+      ...(session.cli ? [] : [{ label: t('notesNoCli'), disabled: true, run: () => undefined }])
+    ]
     const group = (label: string, list: ReviewNote[]): MenuEntry[] => same
-      ? [{ label: t('notesSendSame', { scope: label, agent: same }), run: () => void send(list.map((n) => n.id), undefined, !!requested) }]
+      ? [{ label: t('notesSendSame', { scope: label, agent: same }), run: () => void send(list.map((n) => n.id), undefined, !!requested) }, ...mine(list)]
       : [
           { label, disabled: true, run: () => undefined },
+          ...mine(list),
           ...kinds.map((agent): MenuEntry => ({ label: t('notesNewAgent', { agent }), run: () => void send(list.map((n) => n.id), agent, !!requested) }))
         ]
     const rect = trigger.getBoundingClientRect()
