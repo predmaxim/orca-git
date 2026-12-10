@@ -319,12 +319,10 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   `git -c fetch.parallel=2 fetch --all --no-prune --no-prune-tags` (so `fetch.prune`,
   `remote.<name>.prune` and `fetch.pruneTags` in your config delete neither remote branches nor local
   tags such as backups) and reports the result in the banner. It never asks for a password itself: it
-  works through git's credential helpers and SSH keys. Orca starts the plugin's worker without the desktop
-  session ([stablyai/orca#43189](https://github.com/stablyai/orca/issues/43189)): until Orca passes it, the
-  plugin gives git `XDG_RUNTIME_DIR=/run/user/<uid>` when that folder is the user's own and closed to others,
-  so a credential helper on the session bus (libsecret: GNOME Keyring, KWallet) works, and a locked keyring
-  may show its own unlock dialog; a key held by the SSH agent does not reach git, because Orca does not pass
-  `SSH_AUTH_SOCK` either.
+  works through git's credential helpers and SSH keys. Orca passes the desktop session to the plugin's
+  worker (from 1.4.262), so a credential helper on the session bus (libsecret: GNOME Keyring, KWallet) works,
+  and a locked keyring may show its own unlock dialog; a key held by the SSH agent reaches git when Orca
+  itself was started with `SSH_AUTH_SOCK`.
 - Live refresh when the repository changes (commits, checkouts, fetches, rebases from a terminal). A
   panel that moves to another repository stops watching the one before, unless another panel shows it.
   It follows refs, HEAD and stopped operations, in a linked worktree too, not the index: `git status` in
@@ -385,7 +383,7 @@ default branch when there is none. This fork keeps the upstream tags `v0.1.5` an
 the original "Git Log" plugin; this plugin starts at `v0.2.0`. To install one version, name its tag:
 `orca plugin install predmaxim/orca-git@v0.2.0`.
 
-Requires Orca 1.4.248 or later and git 2.31 or later on the `PATH` (or set **Git executable** in the
+Requires Orca 1.4.262 or later and git 2.31 or later on the `PATH` (or set **Git executable** in the
 plugin settings): the Files list, and so the Diff tab, need `git log --diff-merges` (2.31), and the
 actions were not checked on older git. With git 2.30 the panel still shows the log and commit
 details and saves patches, but the Files list fails, and the panel refuses every action that changes
