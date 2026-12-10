@@ -1260,6 +1260,20 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   handle('skills.browse', async ({ root, dir }) => browseSkills(typeof dir === 'string' ? dir : '', (await gitFor(root)).root))
 
+  // The Orca CLI field of the To agent menu: Orca's own Settings page is where the setting lives, but hard to find.
+  handle('cli.browse', async ({ root, dir }) => browseSkills(typeof dir === 'string' ? dir : '', (await gitFor(root)).root, () => true))
+
+  /** Saves the Orca CLI path typed in the To agent menu, once it names a CLI that can send to a chat. */
+  handle('cli.set', async ({ path }) => {
+    const named = typeof path === 'string' ? path.trim().slice(0, 1024) : ''
+    const cli = named ? orcaCliPath(process.env, process.platform, named) : null
+    if (!cli) return { ok: false, reason: t('cliNotFound', { path: named }) }
+    const refusal = await chatSendRefusal(cli)
+    if (refusal !== null) return { ok: false, reason: t('cliCannotSend', { path: cli, error: refusal }) }
+    await orca.settings.set('orcaCliPath', named)
+    return { ok: true }
+  })
+
   handle('images.put', async ({ root, upload, index, last, data, name }) => {
     const git = await gitFor(root)
     // Before the file exists, so it never shows in git status.

@@ -172,6 +172,8 @@ export const api = {
   skills: (root: string): Promise<{ skills: string[] }> => call('skills.list', { root }),
   skillsSet: (root: string, skills: string[]): Promise<{ ok: true; skills: string[] } | { ok: false; reason: string }> => call('skills.set', { root, skills }),
   skillsBrowse: (root: string, dir: string): Promise<{ dirs: string[]; files: string[] }> => call('skills.browse', { root, dir }),
+  cliBrowse: (root: string, dir: string): Promise<{ dirs: string[]; files: string[] }> => call('cli.browse', { root, dir }),
+  cliSet: (root: string, path: string): Promise<{ ok: true } | { ok: false; reason: string }> => call('cli.set', { root, path }),
   imagesPut: (root: string, upload: string, index: number, last: boolean, data: string, name: string): Promise<{ ok: true; image?: NoteImage } | { ok: false; reason: string }> =>
     call('images.put', { root, upload, index, last, data, name }),
   imagesAttach: (root: string, path: string): Promise<{ ok: true; image: NoteImage } | { ok: false; reason: string }> => call('images.attach', { root, path }),
