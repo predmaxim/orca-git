@@ -184,10 +184,20 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   one sent before goes again only on its own), or only those of the file shown. The plugin writes a folder
   `.orca-git-log/review-<id>/` in the workspace with `notes.md` (every note: file, lines, the commit it
   was written on, a `Reviewed in:` line with the `git diff` and `git log` of the range it was written in, an `Outdated:` line when HEAD changed its lines, as the Notes list marks it, with a `Changed by:` line naming the commit that changed them when it is known, the selected text, the whole thread of messages oldest first with the new ones marked NEW and each answer of the agent naming the messages it answers, and how to answer; the agent writes one answer file per thread, stored as the agent's message of that send), `SKILL.md` (a short guide for an
-  independent reviewer) and an empty `answers/`, adds `.orca-git-log/` to the repository's
+  honest check of the notes, by the code's author or anyone else) and an empty `answers/`, adds `.orca-git-log/` to the repository's
   `.git/info/exclude`, marks the notes sent and starts a new agent in that workspace whose prompt names
   the three paths. If the agent does not start, the folder is removed and the notes go back to unsent;
-  the reason shows under the button. The next send goes to that same agent, typed into its terminal, while the terminal is open in the focused workspace, the agent is `done` and the repository's path holds no character a shell reads specially; the menu then offers "to the same agent" instead of the kinds. A busy or closed agent means a new one: pick a kind. If the terminal does not take the text, the send is undone and the next one starts a new agent. One send per repository runs at a time, and a note waits for one
+  the reason shows under the button. The next send goes to that same agent, typed into its terminal, while the terminal is open in the focused workspace, the agent is `done` and the repository's path holds no character a shell reads specially; the menu then offers "to the same agent" instead of the kinds. A busy or closed agent means a new one: pick a kind. If the terminal does not take the text, the send is undone and the next one starts a new agent. 
+  The menu also lists the agents running in the workspace now, main agents only (an agent's subagents and the agents
+  orchestration dispatched are never listed): each chat of the workspace, as "Chat claude: <the start of its title>", and each
+  terminal agent of the focused workspace, as "Terminal …", but the same agent's terminal. A chat takes the notes whatever it is
+  doing: a busy chat queues them behind its current turn. A terminal agent takes them only when it is `done` (otherwise its line
+  says busy) and only when the prompt can be typed, as for the same agent. The plugin reaches chats through Orca's CLI: `orca-ide`
+  on Linux (where `orca` is GNOME's screen reader), `orca` on macOS and Windows, looked up only in the absolute folders of the
+  `PATH` Orca gives the plugin's worker; register it in Settings → General → Orca CLI. The CLI must have `agent send` (Orca 1.4.304's has, 1.4.271's
+  has not), so a registration left by an older Orca, such as an AppImage's link in `~/.local/bin`, counts as none: register
+  the CLI again. Without a CLI that can send, the menu says so and lists terminal agents only. A send to an agent of the session is undone as above when it does not take the notes (a chat that
+  closed since the menu opened, a refusal, a terminal that became busy), and it leaves the same agent as it was. One send per repository runs at a time, and a note waits for one
   answer at a time: while its last send has no answer it shows "Sent, no answer yet" and is not sent again.
   A message may carry up to 5 images (PNG, JPEG, GIF or WebP, 5 MiB each). The worker keeps each as a file `.orca-git-log/images/<12 hex of its sha256>.<kind>` (the same bytes make one file; a file goes when no message uses it any more, and an upload never attached to a message goes a day later), `notes.md` lists their full paths in an `Images:` line right under the message's header line (the message's text is indented, so a line of text never passes for it) and tells the agent to open them, and an answer file that shows `![caption](file.png)` of a file right inside its `answers/` folder (the bare file name, as `notes.md` tells the agent) brings that image into the agent's message.
 - **Review skills** of a repository: under the notes in the Notes list, set up to 10 skills the agent
@@ -319,12 +329,10 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   `git -c fetch.parallel=2 fetch --all --no-prune --no-prune-tags` (so `fetch.prune`,
   `remote.<name>.prune` and `fetch.pruneTags` in your config delete neither remote branches nor local
   tags such as backups) and reports the result in the banner. It never asks for a password itself: it
-  works through git's credential helpers and SSH keys. Orca starts the plugin's worker without the desktop
-  session ([stablyai/orca#43189](https://github.com/stablyai/orca/issues/43189)): until Orca passes it, the
-  plugin gives git `XDG_RUNTIME_DIR=/run/user/<uid>` when that folder is the user's own and closed to others,
-  so a credential helper on the session bus (libsecret: GNOME Keyring, KWallet) works, and a locked keyring
-  may show its own unlock dialog; a key held by the SSH agent does not reach git, because Orca does not pass
-  `SSH_AUTH_SOCK` either.
+  works through git's credential helpers and SSH keys. Orca passes the desktop session to the plugin's
+  worker (from 1.4.262), so a credential helper on the session bus (libsecret: GNOME Keyring, KWallet) works,
+  and a locked keyring may show its own unlock dialog; a key held by the SSH agent reaches git when Orca
+  itself was started with `SSH_AUTH_SOCK`.
 - Live refresh when the repository changes (commits, checkouts, fetches, rebases from a terminal). A
   panel that moves to another repository stops watching the one before, unless another panel shows it.
   It follows refs, HEAD and stopped operations, in a linked worktree too, not the index: `git status` in
@@ -385,7 +393,7 @@ default branch when there is none. This fork keeps the upstream tags `v0.1.5` an
 the original "Git Log" plugin; this plugin starts at `v0.2.0`. To install one version, name its tag:
 `orca plugin install predmaxim/orca-git@v0.2.0`.
 
-Requires Orca 1.4.248 or later and git 2.31 or later on the `PATH` (or set **Git executable** in the
+Requires Orca 1.4.262 or later and git 2.31 or later on the `PATH` (or set **Git executable** in the
 plugin settings): the Files list, and so the Diff tab, need `git log --diff-merges` (2.31), and the
 actions were not checked on older git. With git 2.30 the panel still shows the log and commit
 details and saves patches, but the Files list fails, and the panel refuses every action that changes
@@ -401,7 +409,9 @@ environment, and its `PATH` keeps only absolute folders, so nothing git starts b
 Review notes need four more permissions: the plugin's own storage for the notes (`storage:own`),
 starting agents (`agent:launch`), reading their status (`agent:read`) and typing into an agent's
 terminal (`terminal:send`): after an update that adds them
-Orca asks for approval again.
+Orca asks for approval again. Sending notes to a chat runs Orca's CLI (`orca-ide agent list`, `orca-ide agent send`) from the
+worker, which no capability covers: Orca's host API cannot send to a chat yet
+([stablyai/orca#43729](https://github.com/stablyai/orca/issues/43729)), and the plugin moves to it when it can.
 
 ### Develop
 
@@ -558,6 +568,11 @@ keeps them all.
   a character a shell reads specially (`' " $ ; & | < > ( ) \ * ? ! # ~ { } [ ]`) always gets a new agent:
   the prompt is never typed into a terminal, so a line that reaches a shell instead of an agent holds no
   substitution, redirection, glob or second command.
+- Sending to a chat: "Sent" means the chat accepted the message, not that the agent read it. A CLI that does not answer
+  within 5 seconds lists no chats, and a send it does not answer within 20 seconds is undone; Orca may still deliver
+  a message whose answer was lost, and the next send then goes again. On Windows only an `orca.exe` or `orca.com` is found.
+  A chat's answers show when the notes are listed again, and when its status changes if Orca reports chats in
+  `agent.status.changed`.
 - An answer appears when the agent has written its file in that form (a known `verdict:`, at most 64 KiB,
   a regular file); anything else is ignored. `fixed` is the agent's word: the plugin does not check it.
 - Review notes: up to 200 per repository, each with up to 100 messages. Orca limits a stored value to

@@ -15,7 +15,7 @@
     { "path": "images/branches-dark.png", "alt": "Branches section of the sidebar expanded: local and remote branches grouped into folders by prefix", "caption": "Branch tree grouped into folders, with checkout, rename, merge and rebase actions", "theme": "dark" }
   ],
   "engines": {
-    "orca": ">=1.4.248"
+    "orca": ">=1.4.262"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,

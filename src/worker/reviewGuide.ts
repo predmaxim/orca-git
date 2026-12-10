@@ -1,7 +1,7 @@
 /** The guide a review folder carries as SKILL.md: how an agent works through the notes. */
 export const REVIEW_GUIDE = `# Working through review notes
 
-You are an independent reviewer. The user left notes on a diff. Your value is an independent check: do not agree to be agreeable, and do not defend the code.
+The user left notes on a diff. Your value is an honest check: do not agree to be agreeable, and do not defend the code.
 
 ## Which rules apply
 

@@ -31,7 +31,9 @@ import type {
   ReviewNote,
   ReviewView,
   RewriteKind,
-  SelectionFile
+  SelectionFile,
+  SessionAgent,
+  SessionTarget
 } from '../shared/protocol.ts'
 import { draftCoordinates } from '../shared/notes.ts'
 import { fromWire } from '../shared/diffwire.ts'
@@ -164,8 +166,9 @@ export const api = {
   noteResolve: (root: string, id: string, resolved: boolean): Promise<NoteResult> => call('notes.resolve', { root, id, resolved }),
   notesDelete: (root: string, ids: string[], branch: string, head: string): Promise<{ ok: boolean; reason?: string }> => call('notes.delete', { root, ids, branch, head }),
   notesAgent: (root: string): Promise<{ agent: string | null }> => call('notes.agent', { root }),
-  notesSend: (root: string, ids: string[], branch: string, head: string, agent?: string, outdated?: boolean): Promise<{ ok: true; review: string; to: 'same' | 'new' } | { ok: false; reason: string }> =>
-    call('notes.send', { root, ids, branch, head, agent, outdated }, LONG),
+  notesSessionAgents: (root: string): Promise<{ cli: boolean; agents: SessionAgent[] }> => call('notes.sessionAgents', { root }),
+  notesSend: (root: string, ids: string[], branch: string, head: string, agent?: string, outdated?: boolean, target?: SessionTarget): Promise<{ ok: true; review: string; to: 'same' | 'new' | 'session' } | { ok: false; reason: string }> =>
+    call('notes.send', { root, ids, branch, head, agent, outdated, target }, LONG),
   skills: (root: string): Promise<{ skills: string[] }> => call('skills.list', { root }),
   skillsSet: (root: string, skills: string[]): Promise<{ ok: true; skills: string[] } | { ok: false; reason: string }> => call('skills.set', { root, skills }),
   skillsBrowse: (root: string, dir: string): Promise<{ dirs: string[]; files: string[] }> => call('skills.browse', { root, dir }),

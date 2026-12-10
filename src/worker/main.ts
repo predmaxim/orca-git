@@ -3,7 +3,7 @@ import { appendFileSync, closeSync, constants, existsSync, fstatSync, mkdirSync,
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { OrcaWorkerApi, PanelRequestContext } from 'orca/worker'
 import { pickLocale, setLocale, t } from '../shared/i18n.ts'
-import type { ActionResult, DiffTabState, HeadReview, NoteImage, NoteResult, RepoResult, RevealResult, ReviewNote, ReviewView, SelectionFile, ViewRange } from '../shared/protocol.ts'
+import type { ActionResult, DiffTabState, HeadReview, NoteImage, NoteResult, RepoResult, RevealResult, ReviewNote, ReviewView, SelectionFile, SessionAgent, SessionTarget, ViewRange } from '../shared/protocol.ts'
 import { draftCoordinates, MAX_DRAFTS, MAX_IMAGES, neverSent, noteFileIndex, PLACE_FILES, stateOf, unsentOf, waitingFor } from '../shared/notes.ts'
 import { answerImages, attachImage, checkImages, dropImages, putImage, readImage, sweepImages } from './images.ts'
 import { checkRewrite, runAction } from './actions.ts'
@@ -27,6 +27,7 @@ import { browseSkills, checkSkills, listSkills, saveSkills, skillPathAbs, skills
 import { createPatch } from './patch.ts'
 import { checkPush, runPush } from './push.ts'
 import { gitTooOld } from './rebase.ts'
+import { AGENT_KIND, canSendToChat, CHAT_ID, listChats, oneLine, orcaCliPath, sendToChat } from './orcaCli.ts'
 import { watchRepo, type RepoWatcher } from './watch.ts'
 
 let orcaApi: OrcaWorkerApi
@@ -1037,13 +1038,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { ok: true }
   })
 
-  const KIND = /^[a-z0-9][a-z0-9._-]{0,63}$/i
-
   /** The record of the agent the last send of `key` went to; null when it is missing or does not fit the repository (frames share the storage). */
   const agentRecord = async (key: string): Promise<{ terminalId: string; agent: string } | null> => {
     try {
       const stored = (await orca.storage.get(agentKey(key))) as { root?: unknown; terminalId?: unknown; agent?: unknown } | null
-      if (stored?.root !== key || typeof stored.terminalId !== 'string' || !stored.terminalId || typeof stored.agent !== 'string' || !KIND.test(stored.agent)) return null
+      if (stored?.root !== key || typeof stored.terminalId !== 'string' || !stored.terminalId || typeof stored.agent !== 'string' || !AGENT_KIND.test(stored.agent)) return null
       return { terminalId: stored.terminalId, agent: stored.agent }
     } catch {
       return null
@@ -1070,19 +1069,69 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { agent: record && (await isFree(record)) ? record.agent : null }
   })
 
-  /** Writes the review folder, marks the notes sent, then starts a new agent of the kind `agent` names, or, without one, types the prompt into the earlier agent's terminal when it is free; a failed delivery takes the mark off again. */
-  const sendNotes = async (git: Git, key: string, ids: unknown, agent: unknown, branch: string | undefined, head: string | undefined, allowOutdated: boolean): Promise<{ ok: true; review: string; to: 'same' | 'new' } | { ok: false; reason: string }> => {
+  /** The main terminal agents of the focused workspace (`agents.list` rows with a terminal and no dispatched task), but the earlier agent's; none when the prompt cannot be typed or Orca does not say. */
+  const sessionTerminals = async (key: string): Promise<SessionAgent[]> => {
+    if (!typable(key)) return []
+    const record = await agentRecord(key)
+    try {
+      const { agents } = (await orca.host.call('agents.list')) as { agents?: { terminalId: string | null; title: string | null; agent: string | null; state: string; task?: unknown }[] }
+      return (Array.isArray(agents) ? agents : [])
+        .filter((a) => typeof a?.terminalId === 'string' && a.terminalId !== '' && !a.task && typeof a.agent === 'string' && AGENT_KIND.test(a.agent) && a.terminalId !== record?.terminalId)
+        .map((a): SessionAgent => ({ kind: 'terminal', id: a.terminalId!, agent: a.agent!, title: oneLine(a.title ?? ''), free: a.state === 'done' }))
+    } catch {
+      return []
+    }
+  }
+
+  /** Orca's CLI on PATH when it can send to a chat, else null. */
+  const chatCli = async (): Promise<string | null> => {
+    const cli = orcaCliPath()
+    return cli && (await canSendToChat(cli)) ? cli : null
+  }
+
+  /** The chats of the workspace that holds `key`, through Orca's CLI `cli`; none without it or a workspace. */
+  const sessionChats = async (key: string, cli: string | null): Promise<SessionAgent[]> => {
+    const workspace = cli ? await workspaceFor(orca, key, await gitPath()).catch(() => null) : null
+    return workspace ? (await listChats(cli!, workspace.path)).map((c): SessionAgent => ({ kind: 'chat', id: c.id, agent: c.agent, title: c.title, free: true })) : []
+  }
+
+  handle('notes.sessionAgents', async ({ root }) => {
+    const key = (await gitFor(root)).root
+    const cli = await chatCli()
+    return { cli: cli !== null, agents: [...(await sessionChats(key, cli)), ...(await sessionTerminals(key))] }
+  })
+
+  /** `target` as an agent of the session to send to: a chat by its Orca session id or a terminal by its id; false when it is neither. */
+  const sessionTarget = (target: unknown): SessionTarget | false => {
+    const { kind, id } = (target ?? {}) as { kind?: unknown; id?: unknown }
+    if (kind === 'chat' && typeof id === 'string' && CHAT_ID.test(id)) return { kind, id }
+    if (kind === 'terminal' && typeof id === 'string' && id !== '' && id.length <= 256) return { kind, id }
+    return false
+  }
+
+  /**
+   * Writes the review folder, marks the notes sent, then starts a new agent of the kind `agent` names, gives the prompt to the agent of
+   * the session `target` names (a chat through Orca's CLI, a terminal agent when it is free), or, without either, types it into the
+   * earlier agent's terminal when it is free; a failed delivery takes the mark off again.
+   */
+  const sendNotes = async (git: Git, key: string, ids: unknown, agent: unknown, branch: string | undefined, head: string | undefined, allowOutdated: boolean, target?: unknown): Promise<{ ok: true; review: string; to: 'same' | 'new' | 'session' } | { ok: false; reason: string }> => {
     // Not resolved, not waiting for an answer (one send at a time per thread), with text not sent.
     const unsentNotes = async () => (await listNotes(orca.storage, key)).filter((n) => Array.isArray(ids) && ids.includes(n.id) && stateOf(n) === 'unsent')
     const reviewed = await checkedReview(git, branch, head)
     if (!(await unsentNotes()).length) return { ok: false, reason: t('reviewNothing') }
     // A named kind always starts a new agent; none (absent or null) means the earlier one, whose terminal takes only a prompt that can be typed.
     const named = agent !== undefined && agent !== null
-    const same = named || !typable(key) ? null : await agentRecord(key)
-    if (!named && !same) return { ok: false, reason: t('reviewPickAgent') }
-    if (named && (typeof agent !== 'string' || !KIND.test(agent))) return { ok: false, reason: t('reviewBadAgent', { agent: String(agent).slice(0, 64) }) }
-    const workspace = same ? null : await workspaceFor(orca, key, await gitPath())
-    if (!same && !workspace) return { ok: false, reason: t('reviewNoWorkspace') }
+    const session = target === undefined || target === null ? null : sessionTarget(target)
+    if (session === false || (session && named)) return { ok: false, reason: t('reviewBadAgent', { agent: oneLine(named ? String(agent) : JSON.stringify(target) ?? '', 64) }) }
+    const same = named || session || !typable(key) ? null : await agentRecord(key)
+    if (!named && !same && !session) return { ok: false, reason: t('reviewPickAgent') }
+    if (named && (typeof agent !== 'string' || !AGENT_KIND.test(agent))) return { ok: false, reason: t('reviewBadAgent', { agent: String(agent).slice(0, 64) }) }
+    const workspace = named ? await workspaceFor(orca, key, await gitPath()) : null
+    if (named && !workspace) return { ok: false, reason: t('reviewNoWorkspace') }
+    // The agent of the session as it is listed now: one that closed since the menu opened takes nothing.
+    const cli = session && session.kind === 'chat' ? await chatCli() : null
+    const listed = session ? (session.kind === 'chat' ? await sessionChats(key, cli) : await sessionTerminals(key)).find((a) => a.kind === session.kind && a.id === session.id) : undefined
+    if (session && !listed) return { ok: false, reason: t('reviewSessionGone') }
     await exclude(git, key, '.orca-git-log/')
     let skills: string[] = []
     try {
@@ -1113,7 +1162,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const made = writeReview(key, review, notes, skills, outdated)
     if (!made.ok) return { ok: false, reason: made.reason }
     const prompt = reviewPrompt(made.paths, skills.length > 0)
-    const refusal = promptRefusal(prompt, same !== null)
+    const refusal = promptRefusal(prompt, same !== null || session?.kind === 'terminal')
     if (refusal) {
       removeReview(key, review)
       return { ok: false, reason: refusal }
@@ -1122,7 +1171,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const sent = new Map(notes.map((n) => [n.id, unsentOf(n)]))
     // Marked before the launch: a mark that failed after it would leave a running agent and unsent notes, which a second send would give to another agent.
     try {
-      await markSent(orca.storage, key, sent, review, Date.now(), same?.agent ?? String(agent))
+      await markSent(orca.storage, key, sent, review, Date.now(), same?.agent ?? listed?.agent ?? String(agent))
     } catch (error) {
       removeReview(key, review)
       return { ok: false, reason: t('notesSaveFailed', { error: errorText(error) }) }
@@ -1139,6 +1188,16 @@ export default function activate(orca: OrcaWorkerApi): void {
         }
         const { accepted } = (await orca.host.call('terminal.sendText', { terminalId: same.terminalId, text: prompt, enter: true })) as { accepted: boolean }
         if (!accepted) throw new Error('not accepted')
+      } else if (session?.kind === 'chat') {
+        await sendToChat(cli!, session.id, prompt)
+      } else if (session) {
+        // Checked as late as possible, as for the earlier agent.
+        if (!(await isFree({ terminalId: session.id, agent: listed!.agent }))) {
+          notFree = true
+          throw new Error('not free')
+        }
+        const { accepted } = (await orca.host.call('terminal.sendText', { terminalId: session.id, text: prompt, enter: true })) as { accepted: boolean }
+        if (!accepted) throw new Error('not accepted')
       } else {
         const launched = (await orca.host.call('agent.launch', { workspaceId: workspace!.id, agent: agent as string, prompt })) as { terminalId?: unknown }
         if (typeof launched?.terminalId === 'string') terminalId = launched.terminalId
@@ -1150,9 +1209,10 @@ export default function activate(orca: OrcaWorkerApi): void {
       // A terminal that did not take the text is not the one to try again.
       if (same && !notFree) await orca.storage.delete(agentKey(key)).catch((cause) => orca.log(`earlier agent not forgotten: ${errorText(cause)}`))
       orca.panels.post('notes.changed', { root: key })
+      if (session) return { ok: false, reason: notFree ? t('reviewSessionBusy') : t('reviewSessionFailed', { error: errorText(error) }) }
       return { ok: false, reason: notFree ? t('reviewPickAgent') : same ? t('reviewSameFailed') : t('reviewLaunchFailed', { error: errorText(error) }) }
     }
-    if (!same) {
+    if (named) {
       // The agent runs already. Without its terminal on record the next send asks which agent to use, and an older record must not stay: the next send would go to an older agent.
       try {
         if (!terminalId) throw new Error('Orca gave no terminal')
@@ -1163,16 +1223,16 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     }
     orca.panels.post('notes.changed', { root: key })
-    return { ok: true, review, to: same ? 'same' : 'new' }
+    return { ok: true, review, to: same ? 'same' : session ? 'session' : 'new' }
   }
 
-  handle('notes.send', async ({ root, ids, agent, branch, head, outdated }) => {
+  handle('notes.send', async ({ root, ids, agent, branch, head, outdated, target }) => {
     const git = await gitFor(root)
     const key = git.root
     if (sending.has(key)) return { ok: false, reason: t('reviewBusy') }
     sending.add(key)
     try {
-      return await sendNotes(git, key, ids, agent, branch, head, outdated === true && Array.isArray(ids) && ids.length === 1)
+      return await sendNotes(git, key, ids, agent, branch, head, outdated === true && Array.isArray(ids) && ids.length === 1, target)
     } catch (error) {
       return { ok: false, reason: errorText(error) }
     } finally {

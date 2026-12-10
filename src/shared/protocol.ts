@@ -191,6 +191,18 @@ export interface NoteAnchor {
 /** A review note as the Diff tab sends it: its anchor and the user's first message. */
 export interface NoteDraft extends NoteAnchor { body: string; images?: NoteImage[] }
 /** A review note is a thread: the messages of the user and the agent, oldest first. */
+/** A main agent running in the workspace now: a chat (`id` its Orca session id) or a terminal agent (`id` its terminal); `free` when it takes the notes now. */
+export interface SessionAgent {
+  kind: 'chat' | 'terminal'
+  id: string
+  agent: string
+  title: string
+  free: boolean
+}
+
+/** The agent of the session a send goes to. */
+export type SessionTarget = { kind: 'chat' | 'terminal'; id: string }
+
 export interface ReviewNote extends NoteAnchor {
   /** Commit pair in the original cumulative diff, when recorded. */
   range?: { from: string; to: string }
@@ -488,8 +500,10 @@ declare module 'orca' {
     'notes.delete': { input: { root: string; ids?: string[]; all?: boolean; branch?: string; head?: string }; output: { ok: boolean; reason?: string } }
     /** The agent that got the repository's last send, when its terminal is open and it is free; null otherwise. */
     'notes.agent': { input: { root: string }; output: { agent: string | null } }
+    /** The main agents of the workspace now; `cli` is false when no Orca CLI on PATH can send to a chat. */
+    'notes.sessionAgents': { input: { root: string }; output: { cli: boolean; agents: SessionAgent[] } }
     /** Without `agent`: to the earlier agent, typed into its terminal, when it is free (`done`), else refused. With `agent`: always a new agent of that kind. */
-    'notes.send': { input: { root: string; ids: string[]; agent?: string; branch?: string; head?: string; outdated?: boolean }; output: { ok: true; review: string; to: 'same' | 'new' } | { ok: false; reason: string } }
+    'notes.send': { input: { root: string; ids: string[]; agent?: string; branch?: string; head?: string; outdated?: boolean; target?: SessionTarget }; output: { ok: true; review: string; to: 'same' | 'new' | 'session' } | { ok: false; reason: string } }
     'skills.list': { input: { root: string }; output: { skills: string[] } }
     'skills.set': { input: { root: string; skills: string[] }; output: { ok: true; skills: string[] } | { ok: false; reason: string } }
     /** What the skill path field offers in `dir` (full, `~/…`, or from the repository root; '' is the root): subfolders and `.md` files, names only. */

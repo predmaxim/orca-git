@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, hostError, mountWorker, test } from 'orca/testing'
@@ -9,6 +9,7 @@ import { t } from '../shared/i18n.ts'
 import { lastAnswer, stateOf } from '../shared/notes.ts'
 import type { NoteMessage, NoteReply, ReviewNote } from '../shared/protocol.ts'
 import { agentKey, noteKey, notesKey } from './notes.ts'
+import { findExecutable } from './launch.ts'
 import { skillsKey } from './skills.ts'
 import { enableReview, reviewDraft, draft, fixture, host, refusingStorage } from './testkit.ts'
 
@@ -43,8 +44,8 @@ test('a review folder holds the notes, the guide and a place for answers', () =>
   for (const part of ['saved next to the answer file and shown as `![caption](file-name.png)` with the file\'s bare name', 'A line starting with "Images:" under a message lists the files attached to that message: open them.']) assert.ok(text.includes(part), part)
   assert.ok(!text.includes('full path'))
   for (const part of ['- the facts: a code snippet, a `file:line` reference, or a screenshot of the design mockup (save the image next to the answer file and show it as `![caption](file-name.png)`, with the file\'s bare name);',
-    'answer the messages marked NEW. If a message has an "Images:" line, open those files: they are attached to that message.', 'You are an independent reviewer. The user left notes on a diff.']) assert.ok(REVIEW_GUIDE.includes(part), part)
-  assert.ok(!REVIEW_GUIDE.includes('fresh') && !REVIEW_GUIDE.includes('full path'))
+    'answer the messages marked NEW. If a message has an "Images:" line, open those files: they are attached to that message.', 'The user left notes on a diff. Your value is an honest check: do not agree to be agreeable, and do not defend the code.']) assert.ok(REVIEW_GUIDE.includes(part), part)
+  assert.ok(!REVIEW_GUIDE.includes('fresh') && !REVIEW_GUIDE.includes('full path') && !REVIEW_GUIDE.includes('independent reviewer'))
 })
 
 test('the notes file tells the whole thread and marks what is new', () => {
@@ -796,4 +797,154 @@ test('a repository path a shell would read as more than a word is never typed in
     assert.deepEqual([again.ok, again.to], [true, 'new'], prefix)
     assert.equal(h.callsOf('agent.launch').length, 2, prefix)
   }
+})
+
+const CHAT = 'a43e50f7-338b-4089-a946-da72e88f1202'
+const ACCEPTED = `echo '{"ok":true,"result":{"status":"accepted","receipt":{}}}'`
+/** The shell line that prints `orca agent list --json` with one chat of the workspace. */
+const chatList = (id = CHAT) => `echo '${JSON.stringify({ ok: true, result: { agents: [{ orcaSessionId: id, kind: 'chat', agent: 'claude', state: 'working', title: 'fix the parser', updatedAt: 1 }] } })}'`
+/** A stand-in CLI body that answers `agent list`, `agent send --help` (a current CLI by default) and `agent send` with the given shell lines. */
+const cliAnswering = ({ list, send, help = 'exit 0' }: { list: string; send: string; help?: string }) => `case "$2" in list) ${list};; send) if [ "$3" = --help ]; then ${help}; fi; ${send};; esac`
+
+/** Runs `run` with a stand-in `orca-ide` first on PATH; it logs each call's arguments. */
+async function withCli(body: string, run: (args: () => string[][]) => Promise<void>): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), 'git-log-orca-cli-'))
+  const log = join(dir, 'args.log')
+  writeFileSync(join(dir, 'orca-ide'), `#!/usr/bin/env bash\nprintf '%s\\n' "$@" -- >> '${log}'\n${body}\n`)
+  chmodSync(join(dir, 'orca-ide'), 0o755)
+  const saved = process.env.PATH
+  process.env.PATH = `${dir}:${saved}`
+  try {
+    await run(() => (existsSync(log) ? readFileSync(log, 'utf8') : '').split('--\n').filter(Boolean).map((call) => call.split('\n').slice(0, -1)))
+  } finally {
+    process.env.PATH = saved
+  }
+}
+
+test('the session agents are the workspace chats and its free or busy terminal agents, never dispatched ones', async () => {
+  await withCli(cliAnswering({ list: chatList(), send: ACCEPTED }), async () => {
+    const root = fixture()
+    const agents = { agents: [
+      { terminalId: 't-2', title: 'zsh\nclaude', agent: 'claude', state: 'done', stateStartedAt: 2 },
+      { terminalId: 't-3', title: 'codex', agent: 'codex', state: 'working', stateStartedAt: 1 },
+      { terminalId: 't-4', title: 'worker', agent: 'claude', state: 'done', stateStartedAt: 1, task: { title: 'subtask' } },
+      { terminalId: null, title: null, agent: 'claude', state: 'working', stateStartedAt: 1 }
+    ] }
+    const worker = await mountWorker(main, { host: host(root, { 'agents.list': agents }) })
+    assert.deepEqual(await worker.request('notes.sessionAgents', { root }), { cli: true, agents: [
+      { kind: 'chat', id: CHAT, agent: 'claude', title: 'fix the parser', free: true },
+      { kind: 'terminal', id: 't-2', agent: 'claude', title: 'zsh claude', free: true },
+      { kind: 'terminal', id: 't-3', agent: 'codex', title: 'codex', free: false }
+    ] })
+  })
+})
+
+test('without the CLI on PATH only terminal agents are listed, and the answer says so', async () => {
+  // A PATH with git alone: the worker and the fixture still run git, and no Orca CLI is found.
+  const bin = mkdtempSync(join(tmpdir(), 'git-log-no-cli-'))
+  symlinkSync(findExecutable('git')!, join(bin, 'git'))
+  const saved = process.env.PATH
+  process.env.PATH = bin
+  try {
+    const root = fixture()
+    const worker = await mountWorker(main, { host: host(root, { 'agents.list': listed('done') }) })
+    const answer = (await worker.request('notes.sessionAgents', { root })) as any
+    assert.equal(answer.cli, false)
+    assert.deepEqual(answer.agents.map((a: any) => a.kind), ['terminal'])
+  } finally {
+    process.env.PATH = saved
+  }
+})
+
+test('the terminal of the earlier agent is not listed again among the session agents', async () => {
+  const root = fixture()
+  const worker = await mountWorker(main, { host: host(root, { 'agents.list': listed('done') }, { [agentKey(root)]: { root, terminalId: 't-1', agent: 'claude' } }) })
+  assert.deepEqual(((await worker.request('notes.sessionAgents', { root })) as any).agents.filter((a: any) => a.kind === 'terminal'), [])
+})
+
+test('notes sent to a chat go through the CLI, are marked with its kind and keep the earlier agent record', async () => {
+  await withCli(cliAnswering({ list: chatList(), send: ACCEPTED }), async (args) => {
+    const root = fixture()
+    const record = { root, terminalId: 't-1', agent: 'codex' }
+    const h = host(root, { 'agents.list': { agents: [{ terminalId: 't-1', title: null, agent: 'codex', state: 'done', stateStartedAt: 1 }] } }, { [agentKey(root)]: record })
+    const worker = await mountWorker(main, { host: h })
+    await enableReview(worker, root)
+    const { note: a } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
+    const sent = (await worker.request('notes.send', { root, ids: [a.id], target: { kind: 'chat', id: CHAT } })) as any
+    assert.deepEqual([sent.ok, sent.to], [true, 'session'])
+    const send = args().find((call) => call[1] === 'send' && call[2] === '--id')!
+    assert.deepEqual(send.slice(0, 4), ['agent', 'send', '--id', CHAT])
+    assert.ok(send[5].includes(reviewPaths(root, sent.review).notes))
+    assert.equal(h.callsOf('terminal.sendText').length + h.callsOf('agent.launch').length, 0)
+    const [stored] = ((await worker.request('notes.list', { root })) as any).notes
+    assert.equal(stored.messages[0].agent, 'claude')
+    assert.deepEqual(await worker.request('notes.agent', { root }), { agent: 'codex' })
+  })
+})
+
+test('a chat that refuses or is gone rolls the send back', async () => {
+  const cases: [{ list: string; send: string }, string][] = [
+    [{ list: chatList(), send: `echo '{"ok":false,"error":{"message":"chat closed"}}'; exit 1` }, t('reviewSessionFailed', { error: 'chat closed' })],
+    [{ list: chatList('b43e50f7-338b-4089-a946-da72e88f1202'), send: ACCEPTED }, t('reviewSessionGone')]
+  ]
+  for (const [answers, reason] of cases) {
+    await withCli(cliAnswering(answers), async () => {
+      const root = fixture()
+      const worker = await mountWorker(main, { host: host(root) })
+      await enableReview(worker, root)
+      const { note: a } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
+      assert.deepEqual(await worker.request('notes.send', { root, ids: [a.id], target: { kind: 'chat', id: CHAT } }), { ok: false, reason })
+      const [stored] = ((await worker.request('notes.list', { root })) as any).notes
+      assert.equal(stored.messages[0].sentAt, undefined)
+      const folder = join(root, '.orca-git-log')
+      assert.equal(existsSync(folder) ? readdirSync(folder).filter((f) => f.startsWith('review-')).length : 0, 0)
+    })
+  }
+})
+
+test('a terminal agent of the session takes the notes when it is done, and is refused while busy', async () => {
+  let state = 'working'
+  const root = fixture()
+  const h = host(root, { 'agents.list': () => ({ agents: [{ terminalId: 't-2', title: 'claude', agent: 'claude', state, stateStartedAt: 1 }] }), 'terminal.sendText': { accepted: true } })
+  const worker = await mountWorker(main, { host: h })
+  await enableReview(worker, root)
+  const { note: a } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
+  assert.deepEqual(await worker.request('notes.send', { root, ids: [a.id], target: { kind: 'terminal', id: 't-2' } }), { ok: false, reason: t('reviewSessionBusy') })
+  state = 'done'
+  const sent = (await worker.request('notes.send', { root, ids: [a.id], target: { kind: 'terminal', id: 't-2' } })) as any
+  assert.deepEqual([sent.ok, sent.to], [true, 'session'])
+  assert.equal((h.callsOf('terminal.sendText')[0] as any).terminalId, 't-2')
+})
+
+test('a repository path with shell characters offers chats but no terminal agents', async () => {
+  await withCli(cliAnswering({ list: chatList(), send: ACCEPTED }), async () => {
+    const root = fixture("git-log-it's-")
+    const worker = await mountWorker(main, { host: host(root, { 'agents.list': listed('done') }) })
+    const answer = (await worker.request('notes.sessionAgents', { root })) as any
+    assert.deepEqual(answer.agents.map((a: any) => a.kind), ['chat'])
+    await enableReview(worker, root)
+    const { note: a } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
+    assert.equal(((await worker.request('notes.send', { root, ids: [a.id], target: { kind: 'chat', id: CHAT } })) as any).ok, true)
+  })
+})
+
+test('a target that is not a session agent, or comes with an agent kind, is refused', async () => {
+  const root = fixture()
+  const worker = await mountWorker(main, { host: host(root) })
+  await enableReview(worker, root)
+  const { note: a } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
+  for (const extra of [{ target: { kind: 'chat', id: 'x' } }, { target: { kind: 'other', id: CHAT } }, { target: { kind: 'chat', id: CHAT }, agent: 'claude' }]) {
+    const answer = (await worker.request('notes.send', { root, ids: [a.id], ...extra })) as any
+    assert.equal(answer.ok, false, JSON.stringify(extra))
+    assert.ok(answer.reason.startsWith(t('reviewBadAgent', { agent: '' })), answer.reason)
+  }
+})
+
+test('an Orca CLI that cannot send to a chat lists no chats, and the answer says so', async () => {
+  const unknown = `echo '{"ok":false,"error":{"code":"invalid_argument","message":"Unknown command: agent send"}}'; exit 1`
+  await withCli(cliAnswering({ list: chatList(), send: unknown, help: unknown }), async () => {
+    const root = fixture()
+    const worker = await mountWorker(main, { host: host(root, { 'agents.list': listed('done') }) })
+    assert.deepEqual(await worker.request('notes.sessionAgents', { root }), { cli: false, agents: [{ kind: 'terminal', id: 't-1', agent: 'claude', title: '', free: true }] })
+  })
 })
