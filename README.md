@@ -13,6 +13,9 @@ git fetch upstream && git log --oneline main..upstream/main
 ```
 
 Then bring over what you need with `git cherry-pick` or `git merge upstream/main`. Pull requests are not sent to upstream.
+Upstream up to ca9c02c (0.3.1) was reviewed on 2026-12-11: Ctrl+click on a branch and the upstream label kept to the
+tooltip were taken over (by hand: the code has diverged); the rest is covered here or not taken (WSL workspaces, which
+trust every repository with `safe.directory=*`; the panel icon; a locate button).
 
 An [Orca](https://www.onorca.dev) plugin that adds a WebStorm-style **Git** view to Orca: a branch tree, a
 colored commit graph, the files changed by a whole multi-commit selection, a syntax-highlighted diff in an
@@ -46,7 +49,8 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   Commits section; Branch, User, Date and Paths in a row under it.
 - **Branch tree**: HEAD, Local, Remote and Tags, with branches grouped into folders by prefix (`feature/`,
   `fix/`); search by name. Click a branch to filter the log by it
-  (click again to show all branches), or double-click to jump to its commit. Right-click for checkout, new branch from it, rename,
+  (click again to show all branches), Ctrl+click (Cmd+click on macOS) to add it to the branches shown or take it out, or
+  double-click to jump to its commit. A local branch's upstream shows in its tooltip, not next to its name. Right-click for checkout, new branch from it, rename,
   delete (local only; an unmerged branch asks first), merge into the current branch and rebase the
   current branch onto it. The keys of the Files tree below work here too; Enter filters by the branch.
 - **Files of the selection**: the changed files of all selected commits as a folder tree with status

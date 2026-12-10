@@ -14,7 +14,8 @@ export interface BranchesHost {
   /** Double click: select the commit in the log. */
   select(hash: string): void
   /** Single click: show only this ref. */
-  filterTo(full: string): void
+  /** Filters the log by `full`; with `add` it joins or leaves the branches filtered already. */
+  filterTo(full: string, add?: boolean): void
   menu(event: MouseEvent, ref: BranchRef & { kind: 'local' | 'remote' | 'tag' | 'head' }): void
 }
 
@@ -72,7 +73,7 @@ export function renderBranches(container: HTMLElement, host: BranchesHost, query
           role: 'treeitem',
           title: `${ref.full}${ref.upstream ? `\n${t('trackingTip', { upstream: ref.upstream })}` : ''}\n${t('branchRowTip', { kind: t(kind === 'tag' ? 'kindTag' : 'kindBranch') })}`,
           // The second click of a double click does nothing: filterTo toggles and would undo the first.
-          onclick: (event: MouseEvent) => event.detail <= 1 && host.filterTo(ref.full),
+          onclick: (event: MouseEvent) => event.detail <= 1 && host.filterTo(ref.full, event.ctrlKey || event.metaKey),
           ondblclick: () => ref.hash && host.select(ref.hash),
           oncontextmenu: (event: MouseEvent) => {
             event.preventDefault()
@@ -80,8 +81,7 @@ export function renderBranches(container: HTMLElement, host: BranchesHost, query
           }
         },
         current ? icon('star', 'ic-head') : icon(kind === 'tag' ? 'tag' : 'branch', `ic-${kind}`),
-        h('span', { class: 'label' }, label),
-        ref.upstream && kind === 'local' ? h('span', { class: 'track' }, `→ ${ref.upstream.replace(/^refs\/remotes\//, '')}`) : null
+        h('span', { class: 'label' }, label)
       )
     )
   }
