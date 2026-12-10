@@ -27,7 +27,7 @@ import { browseSkills, checkSkills, listSkills, saveSkills, skillPathAbs, skills
 import { createPatch } from './patch.ts'
 import { checkPush, runPush } from './push.ts'
 import { gitTooOld } from './rebase.ts'
-import { AGENT_KIND, canSendToChat, CHAT_ID, listChats, oneLine, orcaCliPath, sendToChat } from './orcaCli.ts'
+import { AGENT_KIND, chatSendRefusal, CHAT_ID, listChats, oneLine, orcaCliPath, sendToChat } from './orcaCli.ts'
 import { watchRepo, type RepoWatcher } from './watch.ts'
 
 let orcaApi: OrcaWorkerApi
@@ -1083,10 +1083,17 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   }
 
-  /** Orca's CLI on PATH when it can send to a chat, else null. */
+  /** Orca's CLI on PATH when it can send to a chat, else null; the log says why not (never the variables themselves). */
   const chatCli = async (): Promise<string | null> => {
     const cli = orcaCliPath()
-    return cli && (await canSendToChat(cli)) ? cli : null
+    if (!cli) {
+      orca.log('Orca CLI not found in the absolute folders of PATH: chats are not offered')
+      return null
+    }
+    const refusal = await chatSendRefusal(cli)
+    if (refusal === null) return cli
+    orca.log(`Orca CLI ${cli} cannot send to a chat (${refusal}): chats are not offered`)
+    return null
   }
 
   /** The chats of the workspace that holds `key`, through Orca's CLI `cli`; none without it or a workspace. */
