@@ -806,18 +806,22 @@ const chatList = (id = CHAT) => `echo '${JSON.stringify({ ok: true, result: { ag
 /** A stand-in CLI body that answers `agent list`, `agent send --help` (a current CLI by default) and `agent send` with the given shell lines. */
 const cliAnswering = ({ list, send, help = 'exit 0' }: { list: string; send: string; help?: string }) => `case "$2" in list) ${list};; send) if [ "$3" = --help ]; then ${help}; fi; ${send};; esac`
 
-/** Runs `run` with a stand-in `orca-ide` first on PATH; it logs each call's arguments. */
-async function withCli(body: string, run: (args: () => string[][]) => Promise<void>): Promise<void> {
+/** Runs `run` with a stand-in `orca-ide` (first on PATH unless `onPath` is false); it logs each call's arguments. */
+async function withCli(body: string, run: (args: () => string[][], cli: string) => Promise<void>, onPath = true): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), 'git-log-orca-cli-'))
   const log = join(dir, 'args.log')
   writeFileSync(join(dir, 'orca-ide'), `#!/usr/bin/env bash\nprintf '%s\\n' "$@" -- >> '${log}'\n${body}\n`)
   chmodSync(join(dir, 'orca-ide'), 0o755)
   const saved = process.env.PATH
-  process.env.PATH = `${dir}:${saved}`
+  // Orca's own terminals and chats pass ORCA_CLI_COMMAND, which would win over the stand-in.
+  const command = process.env.ORCA_CLI_COMMAND
+  delete process.env.ORCA_CLI_COMMAND
+  if (onPath) process.env.PATH = `${dir}:${saved}`
   try {
-    await run(() => (existsSync(log) ? readFileSync(log, 'utf8') : '').split('--\n').filter(Boolean).map((call) => call.split('\n').slice(0, -1)))
+    await run(() => (existsSync(log) ? readFileSync(log, 'utf8') : '').split('--\n').filter(Boolean).map((call) => call.split('\n').slice(0, -1)), join(dir, 'orca-ide'))
   } finally {
     process.env.PATH = saved
+    if (command !== undefined) process.env.ORCA_CLI_COMMAND = command
   }
 }
 
@@ -844,6 +848,8 @@ test('without the CLI on PATH only terminal agents are listed, and the answer sa
   const bin = mkdtempSync(join(tmpdir(), 'git-log-no-cli-'))
   symlinkSync(findExecutable('git')!, join(bin, 'git'))
   const saved = process.env.PATH
+  const command = process.env.ORCA_CLI_COMMAND
+  delete process.env.ORCA_CLI_COMMAND
   process.env.PATH = bin
   try {
     const root = fixture()
@@ -854,6 +860,7 @@ test('without the CLI on PATH only terminal agents are listed, and the answer sa
     assert.ok(worker.logs.some((line) => line.includes('Orca CLI') && line.includes('not found')), worker.logs.join('\n'))
   } finally {
     process.env.PATH = saved
+    if (command !== undefined) process.env.ORCA_CLI_COMMAND = command
   }
 })
 
@@ -949,4 +956,14 @@ test('an Orca CLI that cannot send to a chat lists no chats, and the answer says
     assert.deepEqual(await worker.request('notes.sessionAgents', { root }), { cli: false, agents: [{ kind: 'terminal', id: 't-1', agent: 'claude', title: '', free: true }] })
     assert.ok(worker.logs.some((line) => line.includes('orca-ide') && line.includes('Unknown command: agent send')), worker.logs.join('\n'))
   })
+})
+
+test('the Orca CLI setting reaches a CLI that is not on PATH', async () => {
+  await withCli(cliAnswering({ list: chatList(), send: ACCEPTED }), async (_args, cli) => {
+    const root = fixture()
+    const worker = await mountWorker(main, { host: host(root, {}, undefined, { orcaCliPath: cli }) })
+    const answer = (await worker.request('notes.sessionAgents', { root })) as any
+    assert.equal(answer.cli, true)
+    assert.deepEqual(answer.agents.map((a: any) => a.id), [CHAT])
+  }, false)
 })
