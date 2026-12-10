@@ -193,10 +193,14 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   terminal agent of the focused workspace, as "Terminal …", but the same agent's terminal. A chat takes the notes whatever it is
   doing: a busy chat queues them behind its current turn. A terminal agent takes them only when it is `done` (otherwise its line
   says busy) and only when the prompt can be typed, as for the same agent. The plugin reaches chats through Orca's CLI: `orca-ide`
-  on Linux (where `orca` is GNOME's screen reader), `orca` on macOS and Windows, looked up only in the absolute folders of the
-  `PATH` Orca gives the plugin's worker; register it in Settings → General → Orca CLI. The CLI must have `agent send` (Orca 1.4.304's has, 1.4.271's
-  has not), so a registration left by an older Orca, such as an AppImage's link in `~/.local/bin`, counts as none: register
-  the CLI again. Without a CLI that can send, the menu says so and lists terminal agents only, and the plugin's log (`orca plugin logs`) says why: no CLI in `PATH`, or the CLI's own refusal. A send to an agent of the session is undone as above when it does not take the notes (a chat that
+  on Linux (where `orca` is GNOME's screen reader), `orca` on macOS and Windows: the plugin's **Orca CLI** setting (a full path,
+  `~/…`, or a name looked up in the absolute folders of `PATH`), else `ORCA_CLI_COMMAND` once Orca passes it to plugin workers
+  ([stablyai/orca#55770](https://github.com/stablyai/orca/pull/55770)), else the command looked up in the absolute folders of the
+  `PATH` Orca gives the worker. With an AppImage-based Orca on Linux (the AppImage, or a package that runs its `AppRun`, such as
+  the AUR's) that lookup finds Orca itself: `AppRun` puts the app's folder, whose `orca-ide` is the app, first on `PATH`
+  ([stablyai/orca#55758](https://github.com/stablyai/orca/issues/55758)). There register the CLI in Settings → General → Orca CLI
+  and set **Orca CLI** to the file it writes, `~/.local/bin/orca-ide`. The CLI must have `agent send` (Orca
+  1.4.304's has, 1.4.271's has not), so a registration left by an older Orca counts as none: register the CLI again. Without a CLI that can send, the menu says so and lists terminal agents only, and the plugin's log (`orca plugin logs`) says why: no CLI in `PATH`, or the CLI's own refusal. A send to an agent of the session is undone as above when it does not take the notes (a chat that
   closed since the menu opened, a refusal, a terminal that became busy), and it leaves the same agent as it was. One send per repository runs at a time, and a note waits for one
   answer at a time: while its last send has no answer it shows "Sent, no answer yet" and is not sent again.
   A message may carry up to 5 images (PNG, JPEG, GIF or WebP, 5 MiB each). The worker keeps each as a file `.orca-git-log/images/<12 hex of its sha256>.<kind>` (the same bytes make one file; a file goes when no message uses it any more, and an upload never attached to a message goes a day later), `notes.md` lists their full paths in an `Images:` line right under the message's header line (the message's text is indented, so a line of text never passes for it) and tells the agent to open them, and an answer file that shows `![caption](file.png)` of a file right inside its `answers/` folder (the bare file name, as `notes.md` tells the agent) brings that image into the agent's message.

@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
+import { posix, win32 } from 'node:path'
 import { findExecutable } from './launch.ts'
 
 /** An agent kind as Orca names it (claude, codex…): a name, never an option or a path. */
@@ -15,8 +16,21 @@ export interface Chat {
   title: string
 }
 
-/** Orca's CLI in the absolute folders of PATH: `orca-ide` on Linux, where `orca` is GNOME's screen reader, `orca` elsewhere. */
-export function orcaCliPath(env: Record<string, string | undefined> = process.env, platform: string = process.platform): string | null {
+/**
+ * Orca's CLI: the plugin's Orca CLI setting (a full path, `~/…`, or a name looked up in the absolute folders of PATH; a relative path is
+ * refused), else `ORCA_CLI_COMMAND` when Orca passes it (stablyai/orca#55770), else `orca-ide` on Linux, where `orca` is GNOME's
+ * screen reader, `orca` elsewhere, in PATH. An AppImage's PATH starts with the app's own folder, whose `orca-ide` is Orca itself,
+ * so there the lookup by name finds no CLI and the setting is the way (stablyai/orca#55758).
+ */
+export function orcaCliPath(env: Record<string, string | undefined> = process.env, platform: string = process.platform, setting = ''): string | null {
+  const path = platform === 'win32' ? win32 : posix
+  const named = setting.trim().replace(/^~(?=[\\/])/, homedir())
+  if (named) return path.isAbsolute(named) ? findExecutable(path.normalize(named), env, platform) : /[\\/]/.test(named) ? null : findExecutable(named, env, platform)
+  const command = env.ORCA_CLI_COMMAND
+  if (command && path.isAbsolute(command)) {
+    const found = findExecutable(command, env, platform)
+    if (found) return found
+  }
   return findExecutable(platform === 'linux' ? 'orca-ide' : 'orca', env, platform)
 }
 

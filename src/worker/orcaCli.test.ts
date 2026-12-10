@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { homedir, tmpdir } from 'node:os'
+import { dirname, join, relative } from 'node:path'
 import { test } from 'node:test'
 import { chatSendRefusal, listChats, orcaCliPath, parseChats, sendToChat } from './orcaCli.ts'
 
@@ -21,6 +21,22 @@ test('the CLI is found only by its platform name in absolute PATH folders', () =
   // Elsewhere the command is `orca`, which this folder does not hold.
   assert.equal(orcaCliPath({ PATH: dir }, 'darwin'), null)
   assert.equal(orcaCliPath({ PATH: '' }, 'linux'), null)
+})
+
+test('the Orca CLI setting, then ORCA_CLI_COMMAND, come before the name lookup; a relative setting is refused', () => {
+  const onPath = join(fakeCli('exit 0').dir, 'orca-ide')
+  const other = join(fakeCli('exit 0').dir, 'orca-ide')
+  const PATH = dirname(onPath)
+  assert.equal(orcaCliPath({ PATH }, 'linux', other), other)
+  assert.equal(orcaCliPath({ PATH, ORCA_CLI_COMMAND: other }, 'linux'), other)
+  assert.equal(orcaCliPath({ PATH, ORCA_CLI_COMMAND: other }, 'linux', onPath), onPath)
+  // A bare name is looked up in PATH; a path that is not full, or a file that is not there, finds nothing.
+  assert.equal(orcaCliPath({ PATH: dirname(other) }, 'linux', 'orca-ide'), other)
+  assert.equal(orcaCliPath({ PATH }, 'linux', 'bin/orca-ide'), null)
+  // `~/` is the home folder, as in the review skills.
+  assert.equal(orcaCliPath({ PATH }, 'linux', `~/${relative(homedir(), other)}`), other)
+  assert.equal(orcaCliPath({ PATH }, 'linux', '/nonexistent/orca-ide'), null)
+  assert.equal(orcaCliPath({ PATH, ORCA_CLI_COMMAND: 'relative/orca' }, 'linux'), onPath)
 })
 
 test('only main chats with a valid id and kind are listed, newest first, titles on one short line', () => {

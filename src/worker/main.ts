@@ -1083,11 +1083,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   }
 
-  /** Orca's CLI on PATH when it can send to a chat, else null; the log says why not (never the variables themselves). */
+  /** Orca's CLI (the Orca CLI setting, or found by `orcaCliPath`) when it can send to a chat, else null; the log says why not (never the variables themselves). */
   const chatCli = async (): Promise<string | null> => {
-    const cli = orcaCliPath()
+    const named = await setting('orcaCliPath', '').then((value) => (typeof value === 'string' ? value : ''), () => '')
+    const cli = orcaCliPath(process.env, process.platform, named)
     if (!cli) {
-      orca.log('Orca CLI not found in the absolute folders of PATH: chats are not offered')
+      orca.log(named.trim() ? `Orca CLI setting "${named.trim().slice(0, 200)}" is not a runnable file or name: chats are not offered` : 'Orca CLI not found in the absolute folders of PATH: chats are not offered')
       return null
     }
     const refusal = await chatSendRefusal(cli)
