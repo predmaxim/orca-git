@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { assert, hostError, mountWorker, test } from 'orca/testing'
 import * as main from './main.ts'
 import { notesFile, parseAnswer, promptRefusal, readAnswers, removeReview, reviewPaths, reviewPrompt, writeReview } from './review.ts'
@@ -965,5 +965,32 @@ test('the Orca CLI setting reaches a CLI that is not on PATH', async () => {
     const answer = (await worker.request('notes.sessionAgents', { root })) as any
     assert.equal(answer.cli, true)
     assert.deepEqual(answer.agents.map((a: any) => a.id), [CHAT])
+  }, false)
+})
+
+test('the Orca CLI path typed in the menu is saved only when that CLI can send to a chat, and then chats are offered', async () => {
+  await withCli(cliAnswering({ list: chatList(), send: ACCEPTED }), async (_args, cli) => {
+    const root = fixture()
+    const worker = await mountWorker(main, { host: host(root) })
+    assert.deepEqual(await worker.request('cli.set', { root, path: '/nonexistent/orca-ide' }), { ok: false, reason: t('cliNotFound', { path: '/nonexistent/orca-ide' }) })
+    assert.deepEqual(await worker.request('cli.set', { root, path: cli }), { ok: true })
+    const answer = (await worker.request('notes.sessionAgents', { root })) as any
+    assert.equal(answer.cli, true)
+    assert.deepEqual(answer.agents.map((a: any) => a.id), [CHAT])
+  }, false)
+  const unknown = `echo '{"ok":false,"error":{"code":"invalid_argument","message":"Unknown command: agent send"}}'; exit 1`
+  await withCli(cliAnswering({ list: chatList(), send: unknown, help: unknown }), async (_args, cli) => {
+    const root = fixture()
+    const worker = await mountWorker(main, { host: host(root) })
+    assert.deepEqual(await worker.request('cli.set', { root, path: cli }), { ok: false, reason: t('cliCannotSend', { path: cli, error: 'Unknown command: agent send' }) })
+  }, false)
+})
+
+test('the Orca CLI field suggests the files and folders of the folder typed', async () => {
+  await withCli('exit 0', async (_args, cli) => {
+    const root = fixture()
+    const worker = await mountWorker(main, { host: host(root) })
+    const listing = (await worker.request('cli.browse', { root, dir: `${dirname(cli)}/` })) as any
+    assert.ok(listing.files.includes('orca-ide'), JSON.stringify(listing))
   }, false)
 })

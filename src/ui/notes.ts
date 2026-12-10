@@ -1194,6 +1194,31 @@ export function mountNotes(options: {
     if (reason !== null && button.isConnected && !editorOnly()) showPopover(button, h('div', { class: 'd-note-error' }, reason))
   }
 
+  /** The Orca CLI field under `anchor`: a path the worker checks and saves, then the send menu again, now with the chats. */
+  function openCliField(anchor: HTMLButtonElement, requested?: ReviewNote): void {
+    const error = h('div', { class: 'd-note-error', role: 'alert' })
+    let close = () => {}
+    const picker = pathField({
+      id: 'notes-cli-suggest',
+      label: t('cliPath'),
+      browse: (dir) => api.cliBrowse(root, dir),
+      take: (path) => void save(path),
+      typed: () => (error.textContent = ''),
+      cancel: () => close()
+    })
+    async function save(path: string): Promise<void> {
+      const result = await api.cliSet(root, path).catch((caught) => ({ ok: false as const, reason: errorMessage(caught) }))
+      if (!result.ok) {
+        error.textContent = result.reason
+        return
+      }
+      close()
+      if (anchor.isConnected && !editorOnly()) void openSend(requested, anchor)
+    }
+    close = showPopover(anchor, h('div', { class: 'notes-skill-field notes-cli-field' }, h('div', { class: 'notes-skills-hint' }, t('cliHint')), picker.input, error, picker.list, picker.done), () => picker.stop())
+    picker.start()
+  }
+
   async function openSend(requested?: ReviewNote, trigger = sendButton): Promise<void> {
     const all = unsent(requested ? [requested] : notes.filter(sendable))
     if (!all.length) return
@@ -1211,7 +1236,7 @@ export function mountNotes(options: {
         const label = t(a.kind === 'chat' ? 'notesSessionChat' : 'notesSessionTerminal', { agent: a.agent, title: a.title })
         return { label: a.free ? label : t('notesSessionBusy', { label }), disabled: !a.free, run: () => void send(list.map((n) => n.id), undefined, !!requested, { kind: a.kind, id: a.id }) }
       }),
-      ...(session.cli ? [] : [{ label: t('notesNoCli'), disabled: true, run: () => undefined }])
+      ...(session.cli ? [] : [{ label: t('notesSetCli'), run: () => openCliField(trigger, requested) }])
     ]
     const group = (label: string, list: ReviewNote[]): MenuEntry[] => same
       ? [{ label: t('notesSendSame', { scope: label, agent: same }), run: () => void send(list.map((n) => n.id), undefined, !!requested) }, ...mine(list)]

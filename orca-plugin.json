@@ -49,8 +49,8 @@
       },
       {
         "key": "orcaCliPath",
-        "title": "Orca CLI",
-        "description": "Full path (or ~/…) of Orca's CLI, used to send review notes to a chat, or a name looked up in the absolute folders of PATH. Empty: orca-ide on Linux, orca elsewhere, found in PATH. With an AppImage-based Orca on Linux set it, for example to the orca-ide that Settings → General → Orca CLI writes into ~/.local/bin: there the lookup finds Orca itself. A relative path is refused.",
+        "title": "Orca CLI for chats",
+        "description": "Full path (or ~/…) of Orca's CLI, used to send review notes to a chat, or a name looked up in the absolute folders of PATH. Empty: orca-ide on Linux, orca elsewhere, found in PATH. With an AppImage-based Orca on Linux set it, for example to the orca-ide that Settings → General → Orca CLI writes into ~/.local/bin: there the lookup finds Orca itself. The To agent menu of the Diff tab sets it too, after checking it. A relative path is refused.",
         "type": "string",
         "default": "",
         "maxLength": 1024
