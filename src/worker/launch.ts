@@ -41,6 +41,11 @@ function runnable(file: string): boolean {
   }
 }
 
+/** The first runnable file named `name` in the absolute folders of PATH (or `name` itself when it is a full path); null when there is none. */
+export function findExecutable(name: string, env: Record<string, string | undefined> = process.env, platform: string = process.platform): string | null {
+  return gitCandidates(name, env, platform).find(runnable) ?? null
+}
+
 /**
  * The absolute path of the git the Git executable setting names (`gitCandidates`). A relative path is refused: it
  * would start whatever that path holds in the repository.

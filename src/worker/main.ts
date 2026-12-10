@@ -27,6 +27,7 @@ import { browseSkills, checkSkills, listSkills, saveSkills, skillPathAbs, skills
 import { createPatch } from './patch.ts'
 import { checkPush, runPush } from './push.ts'
 import { gitTooOld } from './rebase.ts'
+import { AGENT_KIND } from './orcaCli.ts'
 import { watchRepo, type RepoWatcher } from './watch.ts'
 
 let orcaApi: OrcaWorkerApi
@@ -1037,13 +1038,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { ok: true }
   })
 
-  const KIND = /^[a-z0-9][a-z0-9._-]{0,63}$/i
-
   /** The record of the agent the last send of `key` went to; null when it is missing or does not fit the repository (frames share the storage). */
   const agentRecord = async (key: string): Promise<{ terminalId: string; agent: string } | null> => {
     try {
       const stored = (await orca.storage.get(agentKey(key))) as { root?: unknown; terminalId?: unknown; agent?: unknown } | null
-      if (stored?.root !== key || typeof stored.terminalId !== 'string' || !stored.terminalId || typeof stored.agent !== 'string' || !KIND.test(stored.agent)) return null
+      if (stored?.root !== key || typeof stored.terminalId !== 'string' || !stored.terminalId || typeof stored.agent !== 'string' || !AGENT_KIND.test(stored.agent)) return null
       return { terminalId: stored.terminalId, agent: stored.agent }
     } catch {
       return null
@@ -1080,7 +1079,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const named = agent !== undefined && agent !== null
     const same = named || !typable(key) ? null : await agentRecord(key)
     if (!named && !same) return { ok: false, reason: t('reviewPickAgent') }
-    if (named && (typeof agent !== 'string' || !KIND.test(agent))) return { ok: false, reason: t('reviewBadAgent', { agent: String(agent).slice(0, 64) }) }
+    if (named && (typeof agent !== 'string' || !AGENT_KIND.test(agent))) return { ok: false, reason: t('reviewBadAgent', { agent: String(agent).slice(0, 64) }) }
     const workspace = same ? null : await workspaceFor(orca, key, await gitPath())
     if (!same && !workspace) return { ok: false, reason: t('reviewNoWorkspace') }
     await exclude(git, key, '.orca-git-log/')
