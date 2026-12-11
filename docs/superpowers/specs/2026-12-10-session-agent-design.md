@@ -1,6 +1,8 @@
 # Review notes to the agent of this session
 
-Date: 2026-12-10. Status: draft for approval.
+Date: 2026-12-10. Status: implemented and merged into `main` (33bd8e2; follow-ups 60777d5, 2760eaa, 695e139); see
+"As built" at the end. Checked live on 2026-12-10 with Orca 1.4.304: a note sent through the worker reached the chat of this
+workspace, and its answer file showed in the thread.
 
 ## Intent
 
@@ -79,3 +81,26 @@ matter").
 - Whether `orca-ide` is on the `PATH` Orca gives its workers on this machine: the first live check.
 - Labels in `en` and `ru`, handler names, how tests stand in for the CLI (a script on a temporary `PATH`).
 - README ("Send notes to an agent", Limitations) and `docs/orca-issues.md` §3 updated with the change.
+
+## As built
+
+What differs from the design above, and the answers to its open points:
+
+- **The CLI must be able to send.** Chats are offered only when `<cli> agent send --help` exits 0 (`chatSendRefusal` in
+  `src/worker/orcaCli.ts`): Orca 1.4.271's CLI has no `agent send`, and a registration left in `~/.local/bin` by an older
+  install can point at one. The plugin's log (`orca plugin logs`) says why chats are not offered.
+- **Finding the CLI.** With an AppImage-based Orca on Linux (the AppImage, or a package that runs its `AppRun`, such as the
+  AUR's), `AppRun` puts `APPDIR` first on `PATH`, and `APPDIR/orca-ide` is Orca itself: the lookup by name never finds the
+  CLI there (commented on stablyai/orca#55758). The order is now: the setting **Orca CLI for chats** (`orcaCliPath`: a full
+  path, `~/…`, or a name looked up in `PATH`), then `ORCA_CLI_COMMAND` once Orca passes it to workers (stablyai/orca#55770),
+  then `orca-ide` (Linux) or `orca` in `PATH`. No path is hardcoded, as the anti-goal asks.
+- **Setting it from the menu.** The setting did not show for the user on Orca's plugin Settings page (the cause was not
+  found). The **To agent** menu offers "Chats: set the Orca CLI…" instead: a path field with suggestions (`cli.browse`), saved
+  through Orca's settings API by `cli.set` only once that CLI passes the check above.
+- The plugin's own earlier terminal agent ("the same agent") is not listed again among the session's terminal agents.
+  A target that is not a session agent, or comes with an agent kind, is refused with `reviewBadAgent`.
+- Open points: `agent.status.changed` for chats is still unchecked; in the live check the answer showed when the notes were
+  listed, which the README states either way.
+- Deferred from the final review: a send killed at the 20 s timeout shows Node's "Command failed" line instead of saying the
+  CLI did not answer; a send whose outcome is unknown still removes its review folder; " (busy)" is cut off after a long
+  terminal title; `agent list` failures are not logged.
