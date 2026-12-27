@@ -1,6 +1,6 @@
 # PR for stablyai/orca: a custom editor names its tab
 
-Draft, 2026-12-28, not sent. Branch `feat/plugin-editor-tab-title`, one commit on `main` at `65418de8183`. The sections "AI Disclosure" and "Review" (the form asks there for a summary from the AI agent) wait for the user's decision. Picture: [assets/2026-12-28-orca-tab-title.png](assets/2026-12-28-orca-tab-title.png), to attach by drag and drop.
+Sent 2026-12-28 as [#87565](https://github.com/stablyai/orca/pull/87565) from the branch `feat/plugin-editor-tab-title` of `predmaxim/orca`. The form asks which AI model helped and for a summary from the agent; by the user's decision of 2026-12-28 these two sections say so, an exception to the rule of no AI attribution. The picture is [assets/2026-12-28-orca-tab-title.png](assets/2026-12-28-orca-tab-title.png), served from the branch `pr-assets` of the fork: keep that branch while the PR is open.
 
 Title: `feat(plugins): let a custom editor name its tab`
 
@@ -62,11 +62,11 @@ The view-state lane moved to a shared function; if it broke, custom editors woul
 
 ## AI Disclosure
 
-(to decide)
+Written and tested with Claude Code (Claude Opus 5.6), including this description.
 
 ## Review
 
-(to decide: the first line, "Summary from the coding agent:")
+Summary from the coding agent:
 
 - **Cross-platform:** no platform code, paths or shortcuts.
 - **SSH and remote:** the title goes from the plugin's frame to the tab inside Orca's window; no host or RPC change. Not tested over SSH.
@@ -94,4 +94,4 @@ The view-state lane moved to a shared function; if it broke, custom editors woul
 - [x] Self-reviewed for correctness, security, and performance
 - [x] Cross-platform, SSH/remote, and path/shortcut impact considered (or N/A)
 - [x] `pnpm check:changed` passes (CI runs the full lint, typecheck, test, and build)
-- [ ] (Outside contributors) I've read the [Community PRs](https://github.com/stablyai/orca/blob/main/.github/CONTRIBUTING.md#community-prs) note
+- [x] (Outside contributors) I've read the [Community PRs](https://github.com/stablyai/orca/blob/main/.github/CONTRIBUTING.md#community-prs) note
