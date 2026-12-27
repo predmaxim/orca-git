@@ -12,13 +12,15 @@ import { checkRebaseOnto, fetchAll, runBranchAction } from './branchActions.ts'
 import { DIFF_ANCHOR, fitWindow, workspaceFor } from './diffTab.ts'
 import { buildFileTree, orderedFiles } from '../shared/filetree.ts'
 import { toWire } from '../shared/diffwire.ts'
+import { WORKTREE } from '../shared/changes.ts'
 import { createGit, GitError, type Git } from './git.ts'
 import { readDetails, readLogPage, readRefs, selectionDepth } from './log.ts'
 import { resolveRepo, toplevel } from './repo.ts'
 import { takeReveal } from './reveal.ts'
 import { readHeadReview as currentReview, readReviewView, reviewFilesBetween, reviewPage } from './headReview.ts'
 import { readFileDiff } from './diff.ts'
-import { readRangeDiff, readSelectionFiles } from './selection.ts'
+import { emptyTree, readRangeDiff, readSelectionFiles, readWorktreeDiff } from './selection.ts'
+import { commitChanges, readChanges, stageChanges } from './changes.ts'
 import { findNoteCommit } from './noteCommit.ts'
 import { changedBy, isAncestor, outdatedAtHead, placeNotes, reviewThreads, reviewAnchor, legacyOwner, setPlaceLog, type Hunk } from './notePlace.ts'
 import { addNote, agentKey, checkDraft, includeNote, deleteNotes, diffKey, editMessage, fitList, listNotes, markSent, markUnsent, pendingRoots, removeMessage, replyNote, resendNote, resolveNote, setAnswers, setNotesLog } from './notes.ts'
@@ -56,6 +58,9 @@ interface SavedReviewTarget extends ReviewTarget {
   from: string
   open: string
 }
+/** The uncommitted file the Diff tab shows, until another opening: null, none; absent, not read from the storage yet. */
+const workingTabs = new Map<string, { path: string; index: number; open: string } | null>()
+const workingKey = (root: string) => 'working:' + diffKey(root)
 const reviewTabs = new Map<string, { state: DiffTabState; target: SavedReviewTarget }>()
 const reviewJobs = new Map<string, Promise<unknown>>()
 
@@ -237,6 +242,7 @@ async function showDiff(root: string, hashes: string[], files: SelectionFile[], 
     else diffStates.delete(root)
     throw error
   }
+  await setWorking(root, null)
   // An open tab reads the new state on this event; a new one reads it when it starts.
   orcaApi.panels.post('diff.show', { root })
   await keepDiff(root)
@@ -415,6 +421,7 @@ async function syncReviewTab(root: string, options: ReviewOpen = {}): Promise<{ 
     }
   }
   await keepReviewTarget(root, savedTarget)
+  if (options.focus) await setWorking(root, null)
   if (options.post !== false) orcaApi.panels.post('diff.show', { root })
   return { ok: true }
 }
@@ -428,7 +435,43 @@ async function keepReviewTarget(root: string, target: SavedReviewTarget): Promis
   }
 }
 
+/** Keeps what `workingTabs` says of `root` for the next worker. */
+async function setWorking(root: string, target: { path: string; index: number; open: string } | null): Promise<void> {
+  const before = workingTabs.get(root)
+  workingTabs.set(root, target)
+  if (!target && before === null) return
+  try {
+    if (target) await orcaApi.storage.set(workingKey(root), { root, ...target })
+    else await orcaApi.storage.delete(workingKey(root))
+  } catch (error) {
+    orcaApi.log(`Working copy in the Diff tab not kept for ${root}: ${errorText(error)}`)
+  }
+}
+
+/** The uncommitted files as the Diff tab takes them, on the one it was on; when that one is gone, on the one now in its place. Null: the tab shows something else. */
+async function workingDiff(root: unknown): Promise<DiffTabState | null> {
+  if (typeof root !== 'string') return null
+  let target = workingTabs.get(root)
+  if (target === undefined) {
+    const kept = (await orcaApi.storage.get(workingKey(root))) as any
+    target = kept?.root === root && typeof kept.path === 'string' && Number.isInteger(kept.index) && typeof kept.open === 'string' ? { path: kept.path, index: kept.index, open: kept.open } : null
+    // An opening while the storage answered stays.
+    if (workingTabs.has(root)) target = workingTabs.get(root)!
+    else workingTabs.set(root, target)
+  }
+  if (!target) return null
+  const git = await gitFor(root)
+  const changes = await readChanges(git)
+  const from = changes.head ?? (await emptyTree(git))
+  const files = changes.files.map(({ status, path, oldPath }): SelectionFile => ({ status: status === '?' ? 'A' : status, path, ...(oldPath ? { oldPath } : {}), from: status === '?' ? null : from, to: WORKTREE }))
+  if (!files.length) return { root, working: true, files, index: 0, open: target.open, reason: t('changesNone') }
+  const at = files.findIndex((file) => file.path === target.path)
+  return { root, working: true, files, index: at < 0 ? Math.max(0, Math.min(target.index, files.length - 1)) : at, open: target.open }
+}
+
 async function visibleDiff(root: string): Promise<DiffTabState | null> {
+  const working = await workingDiff(root)
+  if (working) return working
   if (await isReviewMode(root)) {
     if (!reviewTabs.has(root)) await syncReviewTab(root, { post: false })
     return reviewTabs.get(root)?.state ?? null
@@ -452,6 +495,7 @@ async function focusDiff({ root }: { root: string }): Promise<{ ok: boolean; rea
 export default function activate(orca: OrcaWorkerApi): void {
   // A worker Orca restarts begins with nothing in memory; the tests mount it again in the same process.
   diffStates.clear()
+  workingTabs.clear()
   reviewTabs.clear()
   reviewPages.clear()
   reviewJobs.clear()
@@ -506,7 +550,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         watchRepo(git, root, () => {
           orca.panels.post('repo.changed', { root })
           void inDiffOrder(root, () => syncReviewTab(root)).catch(error => orca.log(errorText(error)))
-        }).catch(() => null)
+        }, () => orca.panels.post('changes.changed', { root })).catch(() => null)
       )
     }
     return { ok: (await watchers.get(root)) !== null }
@@ -532,7 +576,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   handle('selection.files', async ({ root, hashes }) => readSelectionFiles(await gitFor(root), hashes))
 
   handle('range.diff', async ({ root, from, to, path, oldPath, wholeFile }) =>
-    toWire(await readRangeDiff(await gitFor(root), from, to, path, oldPath, Boolean(wholeFile)))
+    toWire(await (to === WORKTREE ? readWorktreeDiff(await gitFor(root), from, path, oldPath, Boolean(wholeFile)) : readRangeDiff(await gitFor(root), from, to, path, oldPath, Boolean(wholeFile))))
   )
 
   handle('patch.create', async ({ root, hashes, path, overwrite }) =>
@@ -595,6 +639,54 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   })
 
+  handle('changes.list', async ({ root }) => readChanges(await gitFor(root)))
+
+  handle('changes.stage', async ({ root, paths, on }) => {
+    const git = await gitFor(root)
+    if (paths !== null && !(Array.isArray(paths) && paths.length && paths.every((path) => typeof path === 'string'))) return { ok: false, message: t('diffInvalid') }
+    const result = await exclusive(root, undefined, async () => {
+      const old = await gitTooOld(git)
+      if (old) return { ok: false, message: old }
+      await stageChanges(git, paths, on === true)
+      return { ok: true, message: '' }
+    })
+    if (!result.ok) return { ok: false, message: result.message }
+    orca.panels.post('changes.changed', { root })
+    return { ok: true, changes: await readChanges(git) }
+  })
+
+  handle('changes.commit', async ({ root, message, stamp, id }) => {
+    const git = await gitFor(root)
+    return exclusive(root, id, async () => {
+      const old = await gitTooOld(git)
+      if (old) return { ok: false, message: old }
+      const result = await commitChanges(git, String(message ?? ''), String(stamp ?? ''))
+      if (result.ok) orca.panels.post('repo.changed', { root })
+      orca.panels.post('changes.changed', { root })
+      return result
+    })
+  })
+
+  handle('changes.open', ({ root, path }) => inDiffOrder(root, async () => {
+    const { files } = await readChanges(await gitFor(root))
+    const index = files.findIndex((file) => file.path === path)
+    if (index < 0) return { ok: false, reason: t('changesGone') }
+    const tab = await diffTab(root)
+    if ('reason' in tab) return { ok: false, reason: tab.reason }
+    const previous = workingTabs.get(root) ?? null
+    // Set first: a tab that opens for it reads its state at once.
+    await setWorking(root, { path, index, open: randomBytes(6).toString('hex') })
+    try {
+      await orca.host.call('editor.open', tab)
+    } catch (error) {
+      await setWorking(root, previous)
+      throw error
+    }
+    orca.panels.post('diff.show', { root })
+    orca.panels.post('diff.current', { root, path, working: true })
+    return { ok: true }
+  }))
+
   handle('push.check', async ({ root }) => checkPush(await gitFor(root)))
 
   handle('push.run', async ({ root, push, id }) => {
@@ -615,6 +707,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (active !== await isReviewMode(root)) {
       await orca.storage.set('mode:' + diffKey(root), active)
       reviewTabs.delete(root)
+      await setWorking(root, null)
       if (active) await syncReviewTab(root, { post: false })
       orca.panels.post('diff.show', { root })
     }
@@ -693,6 +786,14 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   // Another file of the tab: the note to reveal goes, the opening stays.
   handle('diff.index', ({ root, index, open }) => inDiffOrder(root, async () => {
+    const working = await workingDiff(root)
+    if (working) {
+      const path = working.files[index]?.path
+      if ((open && open !== working.open) || path === undefined) return { ok: false }
+      await setWorking(root, { path, index, open: working.open })
+      orca.panels.post('diff.current', { root, path, working: true })
+      return { ok: true }
+    }
     if (await isReviewMode(root)) {
       const state = await visibleDiff(root)
       if (!state || (open && open !== state.open) || !Number.isInteger(index) || !state.files[index]) return { ok: false }
@@ -767,7 +868,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (refused.length) throw new AnswersRefused(`${refused.length} of ${found.size}: ${refused[0].error}`)
   }
 
-  orca.events.on('agent.status.changed', async () => {
+  orca.events.on('agent.status.changed', async ({ state }) => {
+    // An agent that has stopped may have left edits behind.
+    if (state !== 'working') for (const root of new Set(watchedBy.values())) orca.panels.post('changes.changed', { root })
     try {
       for (const root of await pendingRoots(orca.storage)) {
         try {

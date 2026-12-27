@@ -447,6 +447,8 @@ export interface DiffTabState {
   open: string
   /** The id of the note the tab scrolls to once it shows the file; every `diff.state` gives it until `diff.index` or another opening. */
   reveal?: string
+  /** The files are the uncommitted ones, against the working copy: read again, they may be others. */
+  working?: true
   /** The review view the files are of, with how many commits it holds; absent for the whole branch. */
   view?: ViewRange & { count: number }
 }
@@ -484,6 +486,13 @@ declare module 'orca' {
     /** Remote branches holding commits that rebasing the current branch onto `name` would rewrite. */
     /** `name`: the full ref, as for `rebaseOnto`. */
     'branch.check': { input: { root: string; name: string }; output: { pushed: string[] } }
+    'changes.list': { input: { root: string }; output: ChangesResult }
+    /** Puts all changes of the files into the index, or takes them out; `paths` null: every file without a conflict. Answers the list after it. */
+    'changes.stage': { input: { root: string; paths: string[] | null; on: boolean }; output: { ok: true; changes: ChangesResult } | { ok: false; message: string } }
+    /** Commits the index while `stamp` is still its list's; `moved`: it is not, and nothing was committed. */
+    'changes.commit': { input: { root: string; message: string; stamp: string; id?: string }; output: ActionResult & { moved?: true } }
+    /** Opens the Diff tab on the uncommitted file `path`, with the others of the list one arrow away. */
+    'changes.open': { input: { root: string; path: string }; output: { ok: boolean; reason?: string } }
     'repo.fetch': { input: { root: string; id?: string }; output: ActionResult }
     'push.check': { input: { root: string }; output: { ok: true; plan: PushPlan } | { ok: false; reason: string } }
     'push.run': { input: { root: string; push: PushRequest; id?: string }; output: PushResult }
@@ -549,7 +558,9 @@ declare module 'orca' {
     /** The Diff tab of `root` has a new state to show. */
     'diff.show': { root: string }
     /** The file the Diff tab of `root` now shows, for the sidebar to highlight. */
-    'diff.current': { root: string; path: string }
+    'diff.current': { root: string; path: string; working?: true }
+    /** The uncommitted files of `root` may be others now. */
+    'changes.changed': { root: string }
     /** The notes of `root` changed. */
     'notes.changed': { root: string }
     'drafts.changed': { root: string }
