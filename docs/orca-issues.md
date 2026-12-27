@@ -54,7 +54,7 @@ Update 2026-12-10: the CLI can reach a chat now (`orca agent send <orca_session_
 
 ## 4. Plugin API: a custom editor names its tab
 
-Published 2026-12-28: [#87518](https://github.com/stablyai/orca/issues/87518). Checked against v1.4.324 and `main`: a tab in `edit` mode is labelled with its file's name (`editor-labels.ts`), `editor.open` takes `{ workspaceId, path }` only, and the frame's types have no title. No duplicate found by the GitHub search API ("plugin editor title", "custom editor tab title", "plugin tab name"). Related: #19826 and its PR #57712 (a plugin panel as a tab, with the manifest's fixed title), #64583 (Orca's own diff tab with a plugin's content and a `title`), #57620 (a title for a terminal pane), #84511 (`editor.open` picks one of the plugin's editors).
+Published 2026-12-28: [#87518](https://github.com/stablyai/orca/issues/87518). The change for Orca is written and tested, not sent: branch `feat/plugin-editor-tab-title` of the clone in `~/Projects/orca`, text of the PR in [orca-pr-tab-title.md](orca-pr-tab-title.md). Checked against v1.4.324 and `main`: a tab in `edit` mode is labelled with its file's name (`editor-labels.ts`), `editor.open` takes `{ workspaceId, path }` only, and the frame's types have no title. No duplicate found by the GitHub search API ("plugin editor title", "custom editor tab title", "plugin tab name"). Related: #19826 and its PR #57712 (a plugin panel as a tab, with the manifest's fixed title), #64583 (Orca's own diff tab with a plugin's content and a `title`), #57620 (a title for a terminal pane), #84511 (`editor.open` picks one of the plugin's editors).
 
 Title: `[Feature]: Plugin API: let a custom editor set the title of its tab`
 

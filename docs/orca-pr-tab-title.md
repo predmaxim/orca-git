@@ -1,0 +1,70 @@
+# PR for stablyai/orca: a custom editor names its tab
+
+Draft, 2026-12-28, not sent. Branch `feat/plugin-editor-tab-title`, one commit on `main` at `65418de8183`. The section "AI Disclosure" waits for the user's decision. Picture: [assets/2026-12-28-orca-tab-title.png](assets/2026-12-28-orca-tab-title.png), to attach by drag and drop.
+
+Title: `feat(plugins): let a custom editor name its tab`
+
+---
+
+## Linked Issue
+
+Fixes #87518
+
+## ELI5
+
+A plugin can open its own editor in a tab. The tab is always called after the file, even when the plugin shows something else in it. Now the plugin can say what to write on the tab.
+
+## Problem
+
+A plugin's diff viewer keeps one tab per repository and steps through the changed files in it. A plugin cannot open a tab without a file, so every such tab says `.orca-git-log.gitdiff`, whatever it shows. Paged viewers (notebooks, workbooks) have the same problem.
+
+## What Changed
+
+- `orca.document.setTitle(title: string | null)` for custom editors. `null` goes back to the file's name.
+- The tab's label, its hover card's heading and the drag preview show the title. The hover card still shows the file's path, the header the full path, and Rename edits the file's name.
+- The title shows only while the tab shows that editor: Source, Changes and a disabled plugin bring the file's name back.
+- Titles are kept per tab in memory, so a background tab keeps its name although its frame is unloaded, and two panes on one file have their own. Closing the tab drops the title.
+- One line of plain text: line breaks become spaces, control, bidi and zero-width characters go, and it is cut at 120 characters.
+
+Mechanism: the title is a frame event like `editor.viewState`. The newest-wins lane that views had is now shared by both, so a burst never drops the last title.
+
+## Why
+
+- A `title` in `editor.open` would not change when the editor moves on inside the tab.
+- The shared message budget drops events past its limit, so stepping quickly could leave a wrong name; hence the lane.
+
+## Visual Proof
+
+(picture)
+
+## Testing
+
+Linux (Wayland), dev build with a hidden window, driven over CDP with a demo plugin that shows one line of a file per page:
+
+- next page, `null`, blank title, 500 titles in a row (the last one shows), a title with a line break, U+202E and U+200B, a title cut inside an emoji, a number (throws)
+- another tab in front and back, Source, Changes, hover card, Rename, plugin off and on, close and open again, the same file in two panes
+
+The drag preview, macOS, Windows and SSH were not tested.
+
+- [x] I manually tested these changes locally
+- [x] No new test files, or each one names the costly regression it catches
+- [x] Every added test fails without this change and avoids the test anti-patterns
+
+## Performance
+
+None, because a title is stored only when a plugin posts one, at most 20 times a second per editor, and only the tab it names re-renders.
+
+## Risk
+
+The view-state lane moved to a shared function; if it broke, custom editors would reopen without their scroll and zoom. Its existing test passes. A plain revert backs it out: nothing is saved to disk.
+
+**Level:** Low
+
+## AI Disclosure
+
+(to decide)
+
+## Notes
+
+- The tab search still lists the tab by its file's name.
+- `resources/plugins/declarative/orca-runtime.mjs` changed only because the generator rewrote it: the copy on `main` was out of date.
