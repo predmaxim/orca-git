@@ -4,6 +4,7 @@ import { MAX_CHANGES } from '../shared/changes.ts'
 import type { ActionResult, ChangedFile, ChangesResult } from '../shared/protocol.ts'
 import { t } from '../shared/i18n.ts'
 import { lastLines, type Git } from './git.ts'
+import { operationInProgress, operationRefusal } from './rebase.ts'
 
 /** The letter of the whole change from HEAD to the working copy, from the index's letter and the file's. */
 function letterOf(x: string, y: string): string {
@@ -102,7 +103,8 @@ export async function stageChanges(git: Git, paths: string[] | null, on: boolean
 
 /**
  * Commits the index with `message`, when HEAD and the index are still the ones `stamp` names (`moved` when not): an agent of the
- * same worktree may have staged a file since the user looked. Hooks and signing run as in a terminal.
+ * same worktree may have staged a file since the user looked. Hooks and signing run as in a terminal. A commit ends a stopped
+ * merge, cherry-pick or revert, as git means it to; not a rebase, which goes on with its own message.
  */
 export async function commitChanges(git: Git, message: string, stamp: string): Promise<ActionResult & { moved?: true }> {
   const now = await readChanges(git)
@@ -110,6 +112,7 @@ export async function commitChanges(git: Git, message: string, stamp: string): P
   if (now.conflicts) return { ok: false, message: t('changesConflicts') }
   if (!now.staged) return { ok: false, message: t('changesNothing') }
   if (!message.trim()) return { ok: false, message: t('changesNeedTitle') }
+  if ((await operationInProgress(git)) === 'rebase') return { ok: false, message: (await operationRefusal(git))! }
   // whitespace, whatever commit.cleanup says: a line of the user's that starts with # stays.
   const result = await git.run(['commit', '--cleanup=whitespace', '-F', '-'], { input: message })
   if (!result.ok) return { ok: false, message: lastLines(result.stderr || result.stdout, 20) || t('gitCommandFailed', { command: 'commit' }) }

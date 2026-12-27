@@ -174,6 +174,17 @@ test('an empty index, a missing title and a hook that refuses commit nothing and
   assert.equal((await readChanges(git)).staged, 1)
 })
 
+test('a stopped rebase refuses the commit and leaves the index', async () => {
+  const root = fixture()
+  const git = createGit(root)
+  execFileSync('git', ['rebase', '-i', 'HEAD~1'], { cwd: root, env: { ...process.env, GIT_SEQUENCE_EDITOR: 'sed -i.bak s/^pick/edit/' }, stdio: 'ignore' })
+  write(root, 'one.txt', 'x')
+  await stageChanges(git, null, true)
+  const head = sh(root, 'rev-parse', 'HEAD')
+  assert.deepEqual(await commitChanges(git, 'x', (await readChanges(git)).stamp), { ok: false, message: t('opInProgress', { operation: 'rebase' }) })
+  assert.deepEqual([sh(root, 'rev-parse', 'HEAD'), staged(root)], [head, ['M', 'one.txt']])
+})
+
 test('a repository without a commit stages, takes back and commits', async () => {
   const root = fixture()
   const git = createGit(root)

@@ -43,29 +43,29 @@ commitChanges(git: Git, message: string, stamp: string): Promise<ActionResult & 
 readWorktreeDiff(git: Git, from: string | null, path: string, oldPath?: string, wholeFile?: boolean): Promise<FileDiff>  // in selection.ts; from null: an untracked file
 ```
 
-- [ ] Tests on temporary repositories: letters and `staged` for on, dash, off, new, deleted, renamed, conflict; the five lines of Review
+- [x] Tests on temporary repositories: letters and `staged` for on, dash, off, new, deleted, renamed, conflict; the five lines of Review
   Focus; a commit keeps `#` lines and the later edits of a dash file outside; a refusing `pre-commit` hook gives its text; status writes no index.
-- [ ] Implement; tests pass; commit.
+- [x] Implement; tests pass; commit.
 
 ### Task 2: the worker's requests (`src/worker/main.ts`, `src/worker/watch.ts`, `src/worker/changesTab.test.ts`)
 
 **Produces:** requests `changes.list {root}`, `changes.stage {root, paths, on}`, `changes.commit {root, message, stamp, id}`, `changes.open {root, path}`;
 event `changes.changed {root}`; `DiffTabState.working?: true`; `diff.current` carries `working?: true`.
 
-- [ ] Tests: open shows the file against the working copy and survives a new worker; ← / → and a file gone from the list; `diff.open` leaves the
+- [x] Tests: open shows the file against the working copy and survives a new worker; ← / → and a file gone from the list; `diff.open` leaves the
   working copy; an index of this worktree posts `changes.changed` and not `repo.changed`, another worktree's index posts nothing.
-- [ ] Implement; tests pass; commit.
+- [x] Implement; tests pass; commit.
 
 ### Task 3: the section (`src/ui/changes.ts`, `src/ui/changesmodel.ts`, `sections.ts`, `keys.ts`, `panelkeys.ts`, `app.ts`, `diff.ts`, `diff-app.ts`, `i18n.ts`, `styles.css`)
 
 **Produces:** `mountChanges(section: Section, host: ChangesHost): { load(): void; current(path: string | null): void; target(): HTMLElement | null }`;
 `commitMessage(title, body)`, `indexMoves(before, after): { came, went, changed }`, `boxOf(files)` in the model.
 
-- [ ] Model tests; a page test `test/changes.js`: ticks, dash, "All files", the line about another hand and the second press, the kept text, a refusal
+- [x] Model tests; a page test `test/changes.js`: ticks, dash, "All files", the line about another hand and the second press, the kept text, a refusal
   under the form, a click that opens the diff.
-- [ ] Implement; tests pass; pictures in both themes at 380 px; commit.
+- [x] Implement; tests pass; pictures in both themes at 380 px; commit.
 
 ### Task 4: documents and a live look
 
-- [ ] README, `docs/git-safety.md` (one row per command), the spec's status; merge into `main`.
-- [ ] `orca plugin dev request` for the read-only `changes.list`, and `orca plugin shot` of the panel.
+- [x] README, `docs/git-safety.md` (one row per command), the spec's status; merge into `main`.
+- [x] `orca plugin dev request` for the read-only `changes.list`, and `orca plugin shot` of the panel.

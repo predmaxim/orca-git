@@ -27,10 +27,23 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
 
 ## Features
 
-- **Sections**: Branches, Commits, Files and Details stack in a column, like the WebStorm Git tool window. Click
+- **Sections**: Branches, Changes, Commits, Files and Details stack in a column, like the WebStorm Git tool window. Click
   a header to collapse a section to one line with its summary (number of selected commits or files);
   drag the edge between open sections to resize them (a line shows under the pointer). The layout is
   remembered.
+- **Changes**: the files changed since the last commit, one row each: a checkbox, the status letter (`?` for a new file), the name
+  and its folder; conflicts first, new files last. The checkbox says what is in the index: a tick, all changes of the file; a dash,
+  a part of them (staged in a terminal, or the file was edited after it was ticked); empty, nothing. A click on it puts all of the
+  file in, or takes it out; the file itself is never touched. **All files** does it for the whole list. A click on a row (Enter)
+  opens the file in the Diff tab: all its changes, the last commit against the working copy, with the other files one arrow away;
+  Space ticks the row under the cursor. Review notes are off there, as they need a committed version. A file with a merge conflict has no
+  checkbox: resolve it and `git add` it. A repository inside this one (an agent's worktree, say) is not listed.
+  Under the list, a title, a description and **Commit** (`Ctrl+Enter` in either field) commit what is in the index, with git's hooks and signing; a file
+  with a dash goes with its staged part only. The text is kept until the commit succeeds. A refusal (a hook, a missing name or email)
+  shows git's own words under the text. When someone else (an agent of the same worktree, a terminal) changes the index while you write, a line names the files, and Commit
+  asks once more; when the index moved in the very moment of the click, nothing is committed. A commit ends a stopped merge,
+  cherry-pick or revert; during a rebase it is refused. The list is read when the panel gets the focus, on Refresh, when the index changes and
+  when an agent stops: an edit saved outside of git in between shows at the next of these. At most 2,000 rows show; **All files** takes the rest too.
 - **Push** next to Fetch (`Shift+K`): a dialog lists the commits that go and where (the branch's push
   target, as a plain `git push` would pick it); it sends exactly the commit the dialog listed. A branch
   git would push nowhere (no upstream, or under `push.default=simple` an upstream of another name, like a
@@ -256,7 +269,7 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   A letter that changes the repository asks first: Cherry-Pick, Revert, Merge, Undo Commit, Fixup, Drop
   and Rebase onto get a confirmation (also from the menu), the others open their own dialog, except
   Checkout, which asks only when uncommitted changes are in the way (see below).
-  - Anywhere in the panel: `1` `2` `3` `4` go to Branches, Commits, Files and Details (a folded
+  - Anywhere in the panel: `1` `2` `3` `4` go to Branches, Commits, Files and Details and `5` to Changes (a folded
     section opens first); `0` brings up the Diff tab as it was left (or, if the repository has none
     yet, opens the current file of the selection); `Shift+Z` folds or unfolds the current section;
     `/` searches it (Branches, Commits and Files have a search field); `Shift+R` Refresh (the banner says

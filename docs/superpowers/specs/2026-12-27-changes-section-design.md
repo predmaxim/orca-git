@@ -1,6 +1,6 @@
 # Changes: a section with the uncommitted files and a commit form
 
-Date: 2026-12-27. Status: layout picked by the user; waiting for approval.
+Date: 2026-12-27. Status: approved by the user and implemented on 2026-12-27; what differs is in "As built".
 
 ## Intent
 
@@ -81,3 +81,14 @@ for it, and watching a whole worktree costs a watcher per folder.
 - The commands join `docs/git-safety.md`, one row each, with tests on temporary repositories: dash, rename, deletion, new file,
   conflict, first commit, changed index, refused hook, paths with special characters.
 - A key for the section (`5`; 1 to 4 stay), labels in English and Russian, the README.
+
+## As built
+
+- The section takes the largest share of the height at first (weight 3), as the form needs about 150 px; without changes it is one line tall and
+  leaves its height to the others.
+- A repository inside this one (`? dir/` in git's status: an agent's worktree) is neither listed nor taken by "All files": git would add a link to its commit.
+- A file taken out of the index with `git rm --cached` and still on the disk is one row with a dash.
+- The commit is refused while a rebase is stopped, as every action of the panel that moves HEAD; it ends a merge, a cherry-pick or a revert.
+- In a review the section starts folded, as Branches, Commits and Details do.
+- The Diff tab on an uncommitted file keeps its place in the plugin's storage like any other; when the file is committed or changed back, the tab
+  shows the next one of the list.
