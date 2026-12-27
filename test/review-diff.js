@@ -61,7 +61,7 @@ async function run() {
   await frame()
   const groups=[...document.querySelectorAll('.notes-list details')]
   expect(groups.some(g=>g.querySelector('summary')?.textContent.includes('Outdated') && g.open),'the outdated group is missing or folded')
-  expect(groups.some(g=>g.querySelector('summary')?.textContent.includes('Unassigned')),'worktree group missing')
+  expect(groups.some(g=>g.querySelector('summary')?.textContent.includes('Unassigned') && !g.open),'the unassigned group is missing or unfolded')
   const outdated = groups.find(g=>g.querySelector('summary')?.textContent.includes('Outdated'))
   expect(outdated.querySelector('.notes-thread')?.textContent.includes('first') && outdated.querySelector('.notes-thread').textContent.includes('why?'),'an outdated thread shows its messages at once')
   expect(!document.querySelector('.notes-list .notes-skills') && !document.querySelector('.notes-list .notes-empty'),'the list holds neither the skills nor the empty note')
@@ -74,6 +74,8 @@ async function run() {
   box.querySelector('.review-btn').click()
   await frame()
   const unassigned = [...document.querySelectorAll('.notes-list details')].find(d=>d.querySelector('summary')?.textContent.includes('Unassigned'))
+  unassigned.querySelector('summary').click()
+  expect(unassigned.open, 'a click unfolds the unassigned group')
   ;[...unassigned.querySelectorAll('button')].find(b=>b.textContent.includes('Include')).click()
   await frame()
   expect(calls.some(([name, input])=>name==='notes.include' && input.id==='legacy' && input.branch==='topic'),'unassigned discussion adoption missing')

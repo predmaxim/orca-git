@@ -1124,8 +1124,8 @@ export function mountNotes(options: {
     await load()
     if (!button.isConnected || editorOnly()) return
     const box = h('div', { class: 'notes-list' })
-    /** The groups the user has folded: a redraw keeps them so. */
-    const folded = new Set<string>()
+    /** The folded groups, kept over a redraw: those of another branch or commit are, until the user unfolds them. */
+    const folded = new Set<string>(['reviewLegacy'])
     const group = (key: MessageKey, rows: HTMLElement[]) => rows.length ? [h('details', {
       open: !folded.has(key), ontoggle: (event: Event) => (event.currentTarget as HTMLDetailsElement).open ? folded.delete(key) : folded.add(key)
     }, h('summary', { class: 'notes-group' }, icon('chevronRight'), t(key), h('span', { class: 'count' }, String(rows.length))), ...rows)] : []
