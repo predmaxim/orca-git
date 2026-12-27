@@ -38,7 +38,7 @@ async function run() {
     if (name==='notes.agent') return {agent:'test-agent'}
     if (name==='notes.send') return {ok:true,review:'review-id',to:'same'}
     if (name==='notes.include') return {ok:true, note:{...note,id:'legacy',branch:'topic'}}
-    if (name==='skills.list') return {skills:[]}
+    if (name==='skills.list') return {skills:['tools/orders-review/SKILL.md']}
     throw Error(name)
   }}}
   const { mountDiff } = await import('../src/ui/diff.ts')
@@ -87,6 +87,7 @@ async function run() {
   box.querySelector('.review-btn[aria-label="Review skills"]').click()
   await frame()
   expect(document.querySelector('.popover .notes-skills')?.textContent.includes('Add a skill'), 'the skills open from a button of their own')
+  expect(document.querySelector('.notes-skill b')?.textContent === 'orders-review', 'a skill is called by its name')
   view.dispose()
   const empty=mountDiff(box,{...options,review:true,branch:'topic',head:file.to,files:[],reason:'file gone',list:true})
   await frame()
