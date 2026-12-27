@@ -1,6 +1,6 @@
 # PR for stablyai/orca: a custom editor names its tab
 
-Draft, 2026-12-28, not sent. Branch `feat/plugin-editor-tab-title`, one commit on `main` at `65418de8183`. The section "AI Disclosure" waits for the user's decision. Picture: [assets/2026-12-28-orca-tab-title.png](assets/2026-12-28-orca-tab-title.png), to attach by drag and drop.
+Draft, 2026-12-28, not sent. Branch `feat/plugin-editor-tab-title`, one commit on `main` at `65418de8183`. The sections "AI Disclosure" and "Review" (the form asks there for a summary from the AI agent) wait for the user's decision. Picture: [assets/2026-12-28-orca-tab-title.png](assets/2026-12-28-orca-tab-title.png), to attach by drag and drop.
 
 Title: `feat(plugins): let a custom editor name its tab`
 
@@ -64,7 +64,34 @@ The view-state lane moved to a shared function; if it broke, custom editors woul
 
 (to decide)
 
+## Review
+
+(to decide: the first line, "Summary from the coding agent:")
+
+- **Cross-platform:** no platform code, paths or shortcuts.
+- **SSH and remote:** the title goes from the plugin's frame to the tab inside Orca's window; no host or RPC change. Not tested over SSH.
+- **Agents and integrations:** not touched.
+- **Performance:** one small in-memory record per named tab, dropped when the tab closes.
+- **UI quality:** the label keeps the tab's width rules, so a long title is cut with an ellipsis; no new styles.
+- **Security:** the title is cleaned of control, bidi and zero-width characters, and the file's path stays in the hover card and the header. A frame can name only its own tab. No new capability.
+
+## Agent skill upstream boundary
+
+- [x] Not applicable, or this change copies or mechanically translates no upstream skill-installer source, tests, fixtures, registry entries, path tables, comments, or documentation.
+
 ## Notes
 
 - The tab search still lists the tab by its file's name.
 - `resources/plugins/declarative/orca-runtime.mjs` changed only because the generator rewrote it: the copy on `main` was out of date.
+
+## Checklist
+
+- [x] This PR is small and focused
+- [x] I explained what changed and why (ELI5, the user-facing before/after, the mechanism, and why over the alternatives)
+- [x] I stated the risk: what could break, for whom, and how to back it out
+- [x] Before/after screenshots or videos attached for UI changes, or `N/A` with reason
+- [x] Screenshots/GIFs/videos use seeded data, fixtures or mockups only
+- [x] Self-reviewed for correctness, security, and performance
+- [x] Cross-platform, SSH/remote, and path/shortcut impact considered (or N/A)
+- [x] `pnpm check:changed` passes (CI runs the full lint, typecheck, test, and build)
+- [ ] (Outside contributors) I've read the [Community PRs](https://github.com/stablyai/orca/blob/main/.github/CONTRIBUTING.md#community-prs) note
