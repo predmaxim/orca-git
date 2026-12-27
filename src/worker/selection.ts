@@ -1,3 +1,5 @@
+import { lstatSync, readlinkSync } from 'node:fs'
+import { join } from 'node:path'
 import type { FileDiff, SelectionFile } from '../shared/protocol.ts'
 import { oldestFirst } from './actions.ts'
 import { parseUnifiedDiff } from './diff.ts'
@@ -90,6 +92,10 @@ export async function readSelectionFiles(git: Git, hashes: string[]): Promise<Se
 export async function readWorktreeDiff(git: Git, from: string | null, path: string, oldPath?: string, wholeFile = false): Promise<FileDiff> {
   if (from !== null && !HASH.test(String(from))) throw new Error(t('invalidCommit'))
   if (!path || typeof path !== 'string') throw new Error(t('missingFilePath'))
+  // git would follow a link to a folder and compare what is in there.
+  if (from === null && lstatSync(join(git.root, path)).isSymbolicLink()) {
+    return { path, hunks: [{ oldStart: 0, newStart: 1, section: '', lines: [{ kind: '+', new: 1, text: readlinkSync(join(git.root, path)) }] }] }
+  }
   const diff = ['--no-optional-locks', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--full-index', `-U${wholeFile ? 1_000_000 : 3}`]
   const paths = [...(oldPath && oldPath !== path ? [literal(oldPath)] : []), literal(path)]
   const args = from === null ? [...diff, '--no-index', '--', '/dev/null', `./${path}`] : [...diff, '-M', from, '--', ...paths]

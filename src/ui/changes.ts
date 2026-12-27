@@ -24,6 +24,8 @@ export interface ChangesView {
   load(): Promise<void>
   /** The sections were folded or opened. */
   unfolded(): void
+  /** A commit with this message went through in `root`, asked by this frame or by the one before it. */
+  committed(root: string, message: string): void
   /** A new worker: what the one before ran is never reported. */
   restarted(): void
   /** The file the Diff tab shows from this list; null: it shows something else. */
@@ -45,7 +47,9 @@ export function mountChanges(section: Section, host: ChangesHost): ChangesView {
   let reads = 0
   /** The first press of Commit after `moves`: the next one commits. */
   let armed = false
-  let running = false
+  /** The repositories whose commit is under way: its hooks may take minutes, and the panel may show another one meanwhile. */
+  const running = new Set<string>()
+  const busy = () => root !== null && running.has(root)
   /** Ticks go to git one after another: two at once would meet the lock of the index. */
   let ticks: Promise<unknown> = Promise.resolve()
 
@@ -119,10 +123,12 @@ export function mountChanges(section: Section, host: ChangesHost): ChangesView {
   function sync(): void {
     section.setSummary(list?.total ? t('changesSummary', { staged: list.staged, total: list.total }) : '')
     form.hidden = !list?.total
+    // What is typed now would go with the text of the commit under way.
+    title.readOnly = body.readOnly = busy()
     section.setSlim(!list?.total)
     count.textContent = t('changesCount', { count: list?.staged ?? 0 })
     const why = blocked()
-    commitButton.disabled = running || why !== null
+    commitButton.disabled = busy() || why !== null
     commitButton.title = why ?? t('changesCommitTip')
     commitButton.textContent = armed ? t('changesCommitSure', { count: list?.staged ?? 0 }) : t('changesCommit')
     notice.hidden = !moves
@@ -143,12 +149,15 @@ export function mountChanges(section: Section, host: ChangesHost): ChangesView {
     sync()
   }
 
-  /** Shows `next`; `ticked`: it came of the user's own tick of these files (null: all). */
+  /** Shows `next`; `ticked`: it came of the user's own tick of these paths (null: all). */
   function show(next: ChangesResult, ticked?: string[] | null): void {
     const now = indexOf(next.files)
     if (ticked !== undefined) base = known(indexOf(list?.files ?? []), now, ticked)
-    const same = JSON.stringify(list) === JSON.stringify(next)
+    // A box that was clicked is drawn again even when git changed nothing.
+    const same = ticked === undefined && JSON.stringify(list) === JSON.stringify(next)
     list = next
+    // While the commit runs, the index empties by its hand: its end says what is news.
+    if (busy()) return same ? sync() : draw()
     const found = base && written() ? indexMoves(base, now) : null
     if (!found) base = now
     if (JSON.stringify(found) !== JSON.stringify(moves)) armed = false
@@ -157,14 +166,14 @@ export function mountChanges(section: Section, host: ChangesHost): ChangesView {
     else draw()
   }
 
-  function box(state: 'on' | 'part' | 'off', name: { put: string; take: string; part: string }, paths: string[] | null): HTMLInputElement {
+  function box(state: 'on' | 'part' | 'off', name: { put: string; take: string; part: string }, file: ChangedFile | null): HTMLInputElement {
     const label = state === 'on' ? name.take : state === 'part' ? name.part : name.put
     const input = h('input', { type: 'checkbox', tabIndex: -1, title: label, 'aria-label': label, checked: state === 'on', onclick: (event: Event) => {
       event.stopPropagation()
       // The box shows what the index holds: it changes with the list that comes back.
       event.preventDefault()
       input.classList.add('ch-busy')
-      tick(paths, state !== 'on')
+      tick(file, state !== 'on')
     } })
     input.indeterminate = state === 'part'
     return input
@@ -190,7 +199,7 @@ export function mountChanges(section: Section, host: ChangesHost): ChangesView {
     return row(
       `/${path}`,
       `st-${file.status === '?' ? 'N' : file.status}${currentPath === path ? ' current' : ''}`,
-      conflict ? null : box(boxOf([file]), names, [path]),
+      conflict ? null : box(boxOf([file]), names, file),
       () => {
         current(path)
         if (root) host.open(root, path)
@@ -215,17 +224,19 @@ export function mountChanges(section: Section, host: ChangesHost): ChangesView {
     if (list.total > list.files.length) files.append(h('div', { class: 'sec-note' }, t('changesMore', { count: list.total - list.files.length })))
   }
 
-  function tick(paths: string[] | null, on: boolean): void {
+  /** `file` null: all of them. */
+  function tick(file: ChangedFile | null, on: boolean): void {
     const at = root
     if (!at) return
+    const own = file && [file.path, ...(file.oldPath ? [file.oldPath] : [])]
     ticks = ticks.then(async () => {
       // A read under way is of the index before the tick.
       ++reads
       try {
-        const result = await api.changesStage(at, paths, on)
+        const result = await api.changesStage(at, file && [file.path], on)
         if (at !== root) return
         error.textContent = result.ok ? '' : result.message
-        if (result.ok) return show(result.changes, paths)
+        if (result.changes) return show(result.changes, own)
       } catch (caught) {
         if (at !== root) return
         error.textContent = errorMessage(caught)
@@ -237,7 +248,7 @@ export function mountChanges(section: Section, host: ChangesHost): ChangesView {
 
   async function commit(): Promise<void> {
     const at = root
-    if (!at || !list || running || blocked()) return
+    if (!at || !list || busy() || blocked()) return
     if (moves && !armed) {
       arm(true)
       commitButton.focus()
@@ -246,31 +257,43 @@ export function mountChanges(section: Section, host: ChangesHost): ChangesView {
     const { stamp } = list
     const text = commitMessage(title.value, body.value)
     armed = false
-    running = true
+    running.add(at)
     error.textContent = ''
     sync()
-    await host.run(commitButton, (id) => api.changesCommit(at, text, stamp, id), (result) => {
-      running = false
-      if (result.ok) {
-        try {
-          localStorage.removeItem(draftKey(at))
-        } catch {
-          // The text shows again when the panel starts anew.
-        }
-      }
+    // Not the form's own button: that one is for the repository shown.
+    const lock = h('button')
+    await host.run(lock, (id) => api.changesCommit(at, text, stamp, id), (result) => {
+      running.delete(at)
+      if (result.ok) committed(at, text)
       // Another repository is shown by now, or it went well: the banner says it. A refusal stands by the form it is about.
       if (result.ok || at !== root) host.report(at, result)
       if (at !== root) return
-      if (result.ok) {
-        title.value = body.value = ''
-        settle()
-      } else error.textContent = result.message
+      if (!result.ok) error.textContent = result.message
       sync()
       void load()
     })
-    // Also after a failure of the request itself, which the host has shown; git may still run after Orca's time limit, and keeps the button off.
-    if (!commitButton.disabled) running = false
+    // Also after a failure of the request itself, which the host has shown; past Orca's time limit git still runs, and the lock stays.
+    if (!lock.disabled) running.delete(at)
     sync()
+  }
+
+  /** The text of a commit that went through is done with, here or in the form kept for another repository; other text stays. */
+  function committed(at: string, message: string): void {
+    if (at === root) {
+      if (commitMessage(title.value, body.value) !== message) return
+      title.value = body.value = ''
+      keepDraft()
+      settle()
+      // The list shown is of before the commit.
+      base = null
+      return
+    }
+    try {
+      const draft = JSON.parse(localStorage.getItem(draftKey(at)) ?? 'null')
+      if (draft && commitMessage(draft.title, draft.body) === message) localStorage.removeItem(draftKey(at))
+    } catch {
+      // The text shows again with its repository.
+    }
   }
 
   async function load(): Promise<void> {
@@ -306,8 +329,9 @@ export function mountChanges(section: Section, host: ChangesHost): ChangesView {
 
   return {
     load,
+    committed,
     restarted: () => {
-      running = false
+      running.clear()
       sync()
     },
     unfolded: () => {

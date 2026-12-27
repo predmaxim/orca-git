@@ -41,7 +41,8 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   Under the list, a title, a description and **Commit** (`Ctrl+Enter` in either field) commit what is in the index, with git's hooks and signing; a file
   with a dash goes with its staged part only. The text is kept until the commit succeeds. A refusal (a hook, a missing name or email)
   shows git's own words under the text. When someone else (an agent of the same worktree, a terminal) changes the index while you write, a line names the files, and Commit
-  asks once more; when the index moved in the very moment of the click, nothing is committed. A commit ends a stopped merge,
+  asks once more; when the index moved in the very moment of the click, nothing is committed. A file that a hook or another program
+  stages while the hooks run goes into the commit all the same, as git reads the index again after them: the banner then names it, and Undo Commit takes the commit back. A commit ends a stopped merge,
   cherry-pick or revert; during a rebase it is refused. The list is read when the panel gets the focus, on Refresh, when the index changes and
   when an agent stops: an edit saved outside of git in between shows at the next of these. At most 2,000 rows show; **All files** takes the rest too.
 - **Push** next to Fetch (`Shift+K`): a dialog lists the commits that go and where (the branch's push

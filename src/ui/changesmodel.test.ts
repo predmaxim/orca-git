@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { boxOf, commitMessage, indexMoves, known } from './changesmodel.ts'
+import { GONE } from '../shared/changes.ts'
+import type { ChangedFile } from '../shared/protocol.ts'
+import { boxOf, commitMessage, indexMoves, indexOf, known } from './changesmodel.ts'
 
 test('a message is the title, an empty line and the description, whose inner lines stay as typed', () => {
   assert.equal(commitMessage(' Fix it ', ''), 'Fix it\n')
@@ -20,4 +22,13 @@ test('what another hand did to the index is told apart from the ticks of the use
   const now = new Map([['b', '1'], ['c', '1'], ['d', '1']])
   assert.deepEqual(indexMoves(known(shown, now, ['d', 'a']), now), { came: ['c'], went: [], changed: [] })
   assert.equal(indexMoves(known(shown, now, null), now), null)
+})
+
+test('two ticks that git makes one rename of, and its untick, are the user\'s own', () => {
+  const file = (path: string, index?: string, oldPath?: string): ChangedFile => ({ status: 'M', path, staged: index ? 'all' : 'none', ...(index ? { index } : {}), ...(oldPath ? { oldPath } : {}) })
+  const apart = indexOf([file('new', 'n'), file('old')])
+  const renamed = indexOf([file('new', 'n', 'old')])
+  assert.deepEqual([...renamed], [['new', 'n'], ['old', GONE]])
+  assert.equal(indexMoves(known(apart, renamed, ['old']), renamed), null)
+  assert.equal(indexMoves(known(renamed, new Map(), ['new', 'old']), new Map()), null)
 })

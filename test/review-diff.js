@@ -201,6 +201,25 @@ async function run() {
   await frame()
   expect(JSON.stringify(prefs.at(-1)) === JSON.stringify(['split', true, true]) && calls.some(([n, i]) => n==='range.diff' && i.root==='/ws' && i.wholeFile===true), 'a click on a fold shows the whole file')
   ws.dispose()
+  // The working copy read again: the same answer leaves the code alone, and brings it back after a failure.
+  let fail = false
+  const request = window.orca.plugin.request
+  window.orca.plugin.request = (name, input) => (name==='range.diff' && fail ? Promise.reject(Error('git is busy')) : request(name, input))
+  const working = mountDiff(box, {...options, root:'/working', mode:'split', files:[{...wfile, path:'z.txt', to:'worktree'}]})
+  await frame()
+  await frame()
+  const first = box.querySelector('.d-row')
+  expect(box.querySelector('.diff-revs').textContent.includes('Working copy'), 'the new half is the working copy')
+  await working.reload()
+  expect(box.querySelector('.d-row') === first, 'the same diff is not drawn again')
+  fail = true
+  await working.reload()
+  expect(box.querySelector('.diff-body').textContent === 'git is busy', 'a failure is told')
+  fail = false
+  await working.reload()
+  expect(box.querySelector('.d-row'), 'the same diff comes back after a failure')
+  window.orca.plugin.request = request
+  working.dispose()
   // Orca's editor zoom: the code takes the new size, and the line at the top of the view stays there, rows out of view included.
   const zoomed = mountDiff(box, {...options, root:'/zoom', mode:'split', wholeFile:true, files:[{...wfile, path:'z.txt'}]})
   await frame()

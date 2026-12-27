@@ -2523,8 +2523,11 @@ orca.plugin.on('worker.started', () => {
   changes.restarted()
   // The watcher went with the worker Orca stopped: the new one watches the repository again, or the log stops following it.
   if (repo) void api.watch(repo.root).catch(() => undefined)
+  // An agent that stopped while no worker ran told nobody.
+  void changes.load()
 })
 
+orca.plugin.on('changes.committed', ({ root, message }: { root: string; message: string }) => changes.committed(root, message))
 let changesTimer: ReturnType<typeof setTimeout> | undefined
 orca.plugin.on('changes.changed', ({ root }: { root: string }) => {
   if (root !== repo?.root) return

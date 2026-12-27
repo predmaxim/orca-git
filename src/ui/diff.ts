@@ -202,6 +202,8 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
   let diff: FileDiff | null = null
   let changes: HTMLElement[] = []
   let token = 0
+  /** The code gave way to why it could not be read again: the next answer is drawn even when it is the same. */
+  let failed = false
   /** A held key moved past files without loading them: the one shown loads when it comes up. */
   let behind = false
   /** Taken by the first load: a later one opens at the top. */
@@ -439,6 +441,7 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
       const [result] = await Promise.all([api.rangeDiff(root, files[index], wholeFile), loadLanguage(languageFor(files[index].path))])
       if (mine !== token) return false
       diff = result
+      failed = false
       render()
       if (top !== undefined) body.scrollTop = top
       else {
@@ -595,13 +598,16 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
       const mine = ++token
       try {
         const next = await api.rangeDiff(root, file, wholeFile)
-        if (mine !== token || JSON.stringify(next) === JSON.stringify(diff)) return
+        if (mine !== token || (!failed && JSON.stringify(next) === JSON.stringify(diff))) return
+        failed = false
         const top = body.scrollTop
         diff = next
         render()
         body.scrollTop = top
       } catch (error) {
-        if (mine === token) body.replaceChildren(h('div', { class: 'diff-note error' }, errorMessage(error)))
+        if (mine !== token) return
+        failed = true
+        body.replaceChildren(h('div', { class: 'diff-note error' }, errorMessage(error)))
       }
     },
     /** Runs `change`, a new size of the code, with the row at the top of the view kept in its place. */

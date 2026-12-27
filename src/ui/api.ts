@@ -123,7 +123,7 @@ export const api = {
     call('backup.check', { root, kind, name }),
   resetCheck: (root: string, target: string): Promise<ResetCheck> => call('reset.check', { root, target }, LONG),
   changes: (root: string): Promise<ChangesResult> => call('changes.list', { root }, LONG),
-  changesStage: (root: string, paths: string[] | null, on: boolean): Promise<{ ok: true; changes: ChangesResult } | { ok: false; message: string }> => call('changes.stage', { root, paths, on }, LONG),
+  changesStage: (root: string, paths: string[] | null, on: boolean): Promise<{ ok: boolean; message: string; changes?: ChangesResult }> => call('changes.stage', { root, paths, on }, LONG),
   changesCommit: (root: string, message: string, stamp: string, id: string): Promise<ActionResult & { moved?: true }> => call('changes.commit', { root, message, stamp, id }, LONG),
   changesOpen: (root: string, path: string): Promise<{ ok: boolean; reason?: string }> => call('changes.open', { root, path }, LONG),
   fetch: (root: string, id: string): Promise<ActionResult> => call('repo.fetch', { root, id }, LONG),
@@ -136,7 +136,7 @@ export const api = {
     call('diff.openFile', { root, path }),
   focusDiff: (root: string): Promise<{ ok: boolean; reason?: string }> => call('diff.focus', { root }),
   diffState: (root: string): Promise<DiffTabState | null> => call('diff.state', { root }),
-  diffIndex: (root: string, index: number, open?: string): Promise<{ ok: boolean }> => call('diff.index', { root, index, open }),
+  diffIndex: (root: string, index: number, open?: string, path?: string): Promise<{ ok: boolean }> => call('diff.index', { root, index, open, path }),
   /** git compares the notes with HEAD for it: in a large repository that takes longer than Orca's default 30 s. */
   reviewNotes: (root: string, branch: string, head: string, view?: ReviewView): Promise<{ notes: ReviewNote[]; legacy: ReviewNote[]; warning?: string }> => call('notes.review', { root, branch, head, view }, LONG),
   noteInclude: (root: string, id: string, branch: string, head: string): Promise<NoteResult> => call('notes.include', { root, id, branch, head }),

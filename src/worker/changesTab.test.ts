@@ -60,6 +60,35 @@ test('the Diff tab follows the list: a committed file gives its place to the nex
   assert.deepEqual(await shown(), [undefined, 0, t('changesNone')])
 })
 
+test('the last click wins the Diff tab, whichever git answers first', async () => {
+  const root = fixture()
+  write(root, 'one.txt', 'edited')
+  const worker = await mountWorker(main, { host: host(root) })
+  const head = sh(root, 'rev-parse', 'HEAD')
+  const commit = () => worker.request('diff.open', { root, hashes: [head], path: 'three.txt', to: head })
+  const file = () => worker.request('changes.open', { root, path: 'one.txt' })
+  const working = async () => ((await worker.request('diff.state', { root })) as DiffTabState).working
+  for (let i = 0; i < 5; i++) {
+    await Promise.all([file(), commit()])
+    assert.equal(await working(), undefined)
+    await Promise.all([commit(), file()])
+    assert.equal(await working(), true)
+  }
+})
+
+test('a step in the Diff tab goes by the file, when the list has changed under it', async () => {
+  const root = fixture()
+  for (const name of ['one', 'two', 'three']) write(root, `${name}.txt`, 'edited')
+  const worker = await mountWorker(main, { host: host(root) })
+  await worker.request('changes.open', { root, path: 'one.txt' })
+  const state = (await worker.request('diff.state', { root })) as DiffTabState
+  assert.deepEqual(state.files.map((f) => f.path), ['one.txt', 'three.txt', 'two.txt'])
+  write(root, 'one.txt', 'one')
+  assert.deepEqual(await worker.request('diff.index', { root, index: 1, open: state.open, path: 'three.txt' }), { ok: true })
+  const now = (await worker.request('diff.state', { root })) as DiffTabState
+  assert.equal(now.files[now.index].path, 'three.txt')
+})
+
 test('a commit opened from the log, a review and its switch take the Diff tab from the working copy', async () => {
   const root = fixture()
   write(root, 'one.txt', 'edited')
@@ -93,6 +122,8 @@ test('staging answers the new list, a commit reads the log again, and both tell 
   assert.deepEqual([moved.ok, moved.moved, posted('repo.changed')], [false, true, 0])
   const done = (await worker.request('changes.commit', { root, message: 'x', stamp: staged.changes.stamp })) as any
   assert.deepEqual([done.ok, posted('repo.changed'), sh(root, 'log', '-1', '--format=%s')], [true, 1, 'x'])
+  // A frame made anew while the hooks ran has the text in its form: the event tells it that the text is done with.
+  assert.ok(worker.posts.some((p) => p.event === 'changes.committed' && (p.payload as any).message === 'x'))
 })
 
 test('the index of this worktree and an agent that stops ask for a new list; another worktree does not', async () => {

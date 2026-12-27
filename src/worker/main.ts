@@ -650,9 +650,9 @@ export default function activate(orca: OrcaWorkerApi): void {
       await stageChanges(git, paths, on === true)
       return { ok: true, message: '' }
     })
-    if (!result.ok) return { ok: false, message: result.message }
     orca.panels.post('changes.changed', { root })
-    return { ok: true, changes: await readChanges(git) }
+    // Also after a refusal: some of the files may have gone in.
+    return { ok: result.ok, message: result.message, changes: await readChanges(git) }
   })
 
   handle('changes.commit', async ({ root, message, stamp, id }) => {
@@ -661,7 +661,10 @@ export default function activate(orca: OrcaWorkerApi): void {
       const old = await gitTooOld(git)
       if (old) return { ok: false, message: old }
       const result = await commitChanges(git, String(message ?? ''), String(stamp ?? ''))
-      if (result.ok) orca.panels.post('repo.changed', { root })
+      if (result.ok) {
+        orca.panels.post('changes.committed', { root, message: String(message) })
+        orca.panels.post('repo.changed', { root })
+      }
       orca.panels.post('changes.changed', { root })
       return result
     })
@@ -757,7 +760,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     return opened
   }))
 
-  handle('diff.open', openDiff)
+  // In the order of the clicks, whichever git answers first.
+  handle('diff.open', (input) => inDiffOrder(input?.root, () => openDiff(input)))
 
   handle('diff.openFile', async ({ root, path }) => {
     if (typeof root !== 'string' || typeof path !== 'string' || !path || isAbsolute(path)) {
@@ -785,11 +789,11 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   // Another file of the tab: the note to reveal goes, the opening stays.
-  handle('diff.index', ({ root, index, open }) => inDiffOrder(root, async () => {
+  handle('diff.index', ({ root, index, open, path: shown }) => inDiffOrder(root, async () => {
     const working = await workingDiff(root)
     if (working) {
-      const path = working.files[index]?.path
-      if ((open && open !== working.open) || path === undefined) return { ok: false }
+      const path = typeof shown === 'string' ? shown : working.files[index]?.path
+      if ((open && open !== working.open) || !Number.isInteger(index) || path === undefined) return { ok: false }
       await setWorking(root, { path, index, open: working.open })
       orca.panels.post('diff.current', { root, path, working: true })
       return { ok: true }

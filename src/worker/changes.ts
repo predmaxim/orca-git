@@ -5,6 +5,10 @@ import type { ActionResult, ChangedFile, ChangesResult } from '../shared/protoco
 import { t } from '../shared/i18n.ts'
 import { lastLines, type Git } from './git.ts'
 import { operationInProgress, operationRefusal } from './rebase.ts'
+import { emptyTree } from './selection.ts'
+
+/** A file of the status, with HEAD's version of it (`<mode> <hash>`; of `oldPath` when it was renamed), zeros when HEAD has none. */
+interface Entry extends ChangedFile { was?: string }
 
 /** The letter of the whole change from HEAD to the working copy, from the index's letter and the file's. */
 function letterOf(x: string, y: string): string {
@@ -16,9 +20,9 @@ function letterOf(x: string, y: string): string {
  * `git status --porcelain=v2 --branch -z`: https://git-scm.com/docs/git-status#_porcelain_format_version_2. A path may hold
  * any byte but NUL, so only NUL ends an entry.
  */
-export function parseStatus(stdout: string): { head: string | null; files: ChangedFile[] } {
+export function parseStatus(stdout: string): { head: string | null; files: Entry[] } {
   let head: string | null = null
-  const files = new Map<string, ChangedFile>()
+  const files = new Map<string, Entry>()
   const fields = stdout.split('\0')
   for (let i = 0; i < fields.length; i++) {
     const entry = fields[i]
@@ -38,7 +42,7 @@ export function parseStatus(stdout: string): { head: string | null; files: Chang
         path,
         ...(oldPath ? { oldPath } : {}),
         staged: x === '.' ? 'none' : y === '.' ? 'all' : 'part',
-        ...(x === '.' ? {} : { index: `${x}${parts[4]}${parts[7].slice(0, 16)}` })
+        ...(x === '.' ? {} : { index: `${parts[4]}${parts[7].slice(0, 16)}`, was: `${parts[3]} ${parts[6]}` })
       })
     } else if (kind === 'u') {
       // u <XY> <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>
@@ -59,46 +63,49 @@ export function parseStatus(stdout: string): { head: string | null; files: Chang
 
 const rank = (file: ChangedFile): number => (file.staged === 'conflict' ? 0 : file.status === '?' ? 2 : 1)
 
-async function status(git: Git): Promise<{ head: string | null; files: ChangedFile[] }> {
+async function status(git: Git): Promise<{ head: string | null; files: Entry[] }> {
   // --no-optional-locks: a plain status writes the index it has refreshed, and the watcher would read the list again for it.
-  const read = parseStatus(await git.out(['--no-optional-locks', 'status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all', '--find-renames', '--ignore-submodules=dirty']))
+  const read = parseStatus(await git.out(['--no-optional-locks', '-c', 'status.renames=true', 'status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all', '--find-renames', '--ignore-submodules=dirty']))
   return { head: read.head, files: read.files.sort((a, b) => rank(a) - rank(b) || a.path.localeCompare(b.path)) }
 }
 
 const inIndex = (file: ChangedFile): boolean => file.index !== undefined
 
-function resultOf({ head, files }: { head: string | null; files: ChangedFile[] }): ChangesResult {
+function resultOf({ head, files }: { head: string | null; files: Entry[] }): ChangesResult {
   const staged = files.filter(inIndex)
   const conflicts = files.filter((file) => file.staged === 'conflict')
   const stamp = createHash('sha256')
     .update(JSON.stringify([head, staged.map((file) => [file.path, file.oldPath, file.index]).sort(), conflicts.map((file) => file.path).sort()]))
     .digest('hex')
-  return { head, files: files.slice(0, MAX_CHANGES), total: files.length, staged: staged.length, conflicts: conflicts.length, stamp }
+  return { head, files: files.slice(0, MAX_CHANGES).map(({ was: _, ...file }) => file), total: files.length, staged: staged.length, conflicts: conflicts.length, stamp }
 }
 
 export const readChanges = async (git: Git): Promise<ChangesResult> => resultOf(await status(git))
 
-/** Paths for git's stdin, each taken as it is: no `*`, no `:(magic)`. */
-const listed = (paths: string[]) => ({ input: paths.join('\0'), env: { GIT_LITERAL_PATHSPECS: '1' } })
-const FROM_STDIN = ['--pathspec-from-file=-', '--pathspec-file-nul']
-
 /**
  * Puts all of each file into the index, or takes them out of it; the files themselves are not touched. `paths` null: all of
  * them. Only files the status lists now are touched, and never one with a conflict: adding it would mark it resolved.
+ *
+ * `git update-index`, not `git add` and `git restore`: they take a path with everything below it, and a file of HEAD can be a
+ * folder by now, with files in it nobody ticked.
  */
 export async function stageChanges(git: Git, paths: string[] | null, on: boolean): Promise<void> {
-  const { head, files } = await status(git)
+  const { files } = await status(git)
   const wanted = paths && new Set(paths)
   const chosen = files.filter((file) => file.staged !== 'conflict' && (!wanted || wanted.has(file.path)) && (on ? file.staged !== 'all' : inIndex(file)))
-  if (!chosen.length) return
-  if (on) await git.out(['add', '-A', ...FROM_STDIN], listed(chosen.map((file) => file.path)))
-  else {
-    // A rename is two paths of the index.
-    const both = listed(chosen.flatMap((file) => [file.path, ...(file.oldPath ? [file.oldPath] : [])]))
-    // Before the first commit there is no version to restore: the file leaves the index (-f: also when edited since).
-    if (head === null) await git.out(['rm', '--cached', '-q', '-f', ...FROM_STDIN], both)
-    else await git.out(['restore', '--staged', ...FROM_STDIN], both)
+  // Read as UTF-8, such a name has lost its bytes, and git would not find the file.
+  const [bad, named] = [chosen.filter((file) => file.path.includes('\uFFFD')), chosen.filter((file) => !file.path.includes('\uFFFD'))]
+  if (named.length && on) {
+    // Renamed in the working copy only (git add -N): the old path goes with it.
+    const input = named.flatMap((file) => [file.path, ...(file.oldPath && !inIndex(file) ? [file.oldPath] : [])])
+    await git.out(['update-index', '--add', '--remove', '--replace', '-z', '--stdin'], { input: input.join('\0') })
+  } else if (named.length) {
+    // `<mode> <hash>\t<path>` puts HEAD's version back, mode 0 takes the path out. Those go first: a folder's files before the file of its name.
+    const back = named.flatMap((file) => (file.status === 'C' || /^0+ /.test(file.was!) ? [] : [`${file.was}\t${file.oldPath ?? file.path}`]))
+    const out = named.flatMap((file) => (file.oldPath || /^0+ /.test(file.was!) ? [`0 ${'0'.repeat(40)}\t${file.path}`] : []))
+    await git.out(['update-index', '-z', '--index-info'], { input: [...out, ...back].map((line) => `${line}\0`).join('') })
   }
+  if (bad.length) throw new Error(t('changesBadName', { paths: bad.map((file) => file.path).join(', ') }))
 }
 
 /**
@@ -107,7 +114,8 @@ export async function stageChanges(git: Git, paths: string[] | null, on: boolean
  * merge, cherry-pick or revert, as git means it to; not a rebase, which goes on with its own message.
  */
 export async function commitChanges(git: Git, message: string, stamp: string): Promise<ActionResult & { moved?: true }> {
-  const now = await readChanges(git)
+  const read = await status(git)
+  const now = { ...resultOf(read), files: read.files }
   if (now.stamp !== stamp) return { ok: false, message: t('changesMoved'), moved: true }
   if (now.conflicts) return { ok: false, message: t('changesConflicts') }
   if (!now.staged) return { ok: false, message: t('changesNothing') }
@@ -117,5 +125,12 @@ export async function commitChanges(git: Git, message: string, stamp: string): P
   const result = await git.run(['commit', '--cleanup=whitespace', '-F', '-'], { input: message })
   if (!result.ok) return { ok: false, message: lastLines(result.stderr || result.stdout, 20) || t('gitCommandFailed', { command: 'commit' }) }
   const head = (await git.out(['rev-parse', 'HEAD'])).trim()
-  return { ok: true, message: t('changesCommitted', { count: now.staged, hash: head.slice(0, 8) }) }
+  // git lets go of the index while the hooks run: what a hook or another process staged by then is in the commit too.
+  const had = new Set(now.files.filter(inIndex).flatMap((file) => [file.path, ...(file.oldPath ? [file.oldPath] : [])]))
+  const extra = (await git.out(['diff', '--name-only', '--no-renames', '-z', now.head ?? (await emptyTree(git)), head, '--'])).split('\0').filter((path) => path && !had.has(path))
+  return {
+    ok: true,
+    message: t('changesCommitted', { count: now.staged, hash: head.slice(0, 8) }),
+    ...(extra.length ? { gitWarnings: [t('changesExtra', { paths: extra.slice(0, 20).join(', ') + (extra.length > 20 ? '…' : '') })] } : {})
+  }
 }

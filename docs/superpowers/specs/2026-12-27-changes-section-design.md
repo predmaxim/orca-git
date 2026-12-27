@@ -92,3 +92,7 @@ for it, and watching a whole worktree costs a watcher per folder.
 - In a review the section starts folded, as Branches, Commits and Details do.
 - The Diff tab on an uncommitted file keeps its place in the plugin's storage like any other; when the file is committed or changed back, the tab
   shows the next one of the list.
+- A third case of other writers, found in review: git reads the index again after `pre-commit`, so a file staged while the hooks run goes into the commit past
+  both guards. It cannot be told from what a hook means to add (a formatter's `git add`), so the commit stands, and the banner names the files that were not in the list.
+- Files go in and out of the index with `git update-index`, one path each: `git add` and `git restore`, as planned, take a path with all that lies below it.
+- While a commit runs its text is locked, and the index it empties is not called another hand's; the worker tells every frame when it is through.

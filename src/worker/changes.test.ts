@@ -174,6 +174,73 @@ test('an empty index, a missing title and a hook that refuses commit nothing and
   assert.equal((await readChanges(git)).staged, 1)
 })
 
+test('a file that became a folder is moved alone, not with what the folder holds', async () => {
+  const root = fixture()
+  const git = createGit(root)
+  rmSync(join(root, 'one.txt'))
+  mkdirSync(join(root, 'one.txt'))
+  write(root, 'one.txt/secret', 'x')
+  write(root, 'one.txt/b', 'b')
+  await stageChanges(git, ['one.txt'], true)
+  assert.deepEqual(staged(root), ['D', 'one.txt'])
+  await stageChanges(git, ['one.txt'], false)
+  assert.deepEqual(staged(root), [])
+  // A file of the folder cannot be in the index next to the old file of its name: that one goes, as with git add.
+  await stageChanges(git, ['one.txt/b'], true)
+  assert.deepEqual(staged(root), ['D', 'one.txt', 'A', 'one.txt/b'])
+  // Back in the index, the old file leaves no room there for the folder of its name.
+  await stageChanges(git, ['one.txt'], false)
+  assert.deepEqual(staged(root), [])
+  await stageChanges(git, null, true)
+  assert.deepEqual(staged(root), ['D', 'one.txt', 'A', 'one.txt/b', 'A', 'one.txt/secret'])
+  await stageChanges(git, null, false)
+  assert.deepEqual(staged(root), [])
+})
+
+test('taking a copy out of the index leaves the file it was copied from, whatever git is told to detect', async () => {
+  const root = fixture()
+  const git = createGit(root)
+  sh(root, 'config', 'diff.renames', 'copies')
+  const text = 'a line long enough\n'.repeat(20)
+  write(root, 'one.txt', text)
+  sh(root, 'commit', '-qam', 'long')
+  write(root, 'one.txt', text + 'staged\n')
+  write(root, 'copy.txt', text)
+  sh(root, 'add', '.')
+  write(root, 'one.txt', text + 'edited after\n')
+  assert.deepEqual(rows(await readChanges(git)), ['A copy.txt all', 'M one.txt part'])
+  await stageChanges(git, ['copy.txt'], false)
+  assert.equal(sh(root, 'show', ':one.txt'), (text + 'staged').trim())
+})
+
+test('a name that is not UTF-8 stays outside, is told, and does not hold the other files', async () => {
+  if (process.platform !== 'linux') return
+  const root = fixture()
+  const git = createGit(root)
+  write(root, 'one.txt', 'edited')
+  writeFileSync(Buffer.concat([Buffer.from(`${root}/bad`), Buffer.from([0xff])]), 'x')
+  await assert.rejects(stageChanges(git, null, true), { message: t('changesBadName', { paths: 'bad\uFFFD' }) })
+  assert.deepEqual(staged(root), ['M', 'one.txt'])
+})
+
+test('a file staged while the hooks ran goes with the commit, and the answer names it', async () => {
+  if (process.platform === 'win32') return
+  const root = fixture()
+  const git = createGit(root)
+  write(root, 'one.txt', 'mine')
+  await stageChanges(git, null, true)
+  const hook = join(root, '.git', 'hooks', 'pre-commit')
+  writeFileSync(hook, '#!/bin/sh\necho theirs > agent.txt\nGIT_INDEX_FILE= ; unset GIT_INDEX_FILE\ngit add agent.txt\n')
+  chmodSync(hook, 0o755)
+  const result = await commitChanges(git, 'x', (await readChanges(git)).stamp)
+  assert.deepEqual([result.ok, result.gitWarnings], [true, [t('changesExtra', { paths: 'agent.txt' })]])
+  rmSync(hook)
+  // The two paths of a rename are the user's own.
+  renameSync(join(root, 'two.txt'), join(root, 'moved.txt'))
+  await stageChanges(git, null, true)
+  assert.equal((await commitChanges(git, 'y', (await readChanges(git)).stamp)).gitWarnings, undefined)
+})
+
 test('a stopped rebase refuses the commit and leaves the index', async () => {
   const root = fixture()
   const git = createGit(root)
@@ -227,6 +294,9 @@ test('the diff of a file is all of its change, staged or not', async () => {
   // An untracked link shows where it points, not the file there.
   symlinkSync('/etc/hostname', join(root, 'link'))
   assert.deepEqual(text(await readWorktreeDiff(git, null, 'link')), ['+/etc/hostname'])
+  symlinkSync(root, join(root, 'folder link'))
+  assert.deepEqual(text(await readWorktreeDiff(git, null, 'folder link')), [`+${root}`])
+  await assert.rejects(readWorktreeDiff(git, null, 'gone.txt'))
 })
 
 test('a long list is cut and still counts every file', () => {

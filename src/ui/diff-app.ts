@@ -128,7 +128,7 @@ async function show(): Promise<void> {
       },
       // The worker keeps the index (a recreated tab opens on this file) and tells the sidebar; not while a newer opening waits, whose files the worker holds.
       onIndex: (index) => {
-        if (!waiting) void api.diffIndex(state.root, index, state.open).catch(() => undefined)
+        if (!waiting) void api.diffIndex(state.root, index, state.open, state.working && state.files[index]?.path).catch(() => undefined)
       },
       onEditorClosed: () => {
         if (waiting) void show()
@@ -171,6 +171,8 @@ const rereadWorking = () => shownFiles !== null && void show()
 orca.plugin.on('changes.changed', (payload: { root: string }) => {
   if (root && payload.root === root) rereadWorking()
 })
+// An agent may have stopped while no worker ran: the one that starts then has nobody to tell.
+orca.plugin.on('worker.started', rereadWorking)
 addEventListener('focus', rereadWorking)
 
 orca.plugin.on('notes.changed', (payload: { root: string }) => {

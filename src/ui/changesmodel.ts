@@ -1,4 +1,5 @@
 // The Changes section as logic: the commit's message, the state of a checkbox, and what another hand did to the index. No DOM.
+import { GONE } from '../shared/changes.ts'
 import type { ChangedFile } from '../shared/protocol.ts'
 
 /** The message of a commit: the title, an empty line, the description. */
@@ -14,9 +15,9 @@ export function boxOf(files: Pick<ChangedFile, 'staged'>[]): 'on' | 'part' | 'of
   return counted.some((file) => file.staged !== 'none') ? 'part' : 'off'
 }
 
-/** What the index holds, by path. */
+/** What the index holds, by path: a rename is a file that came and one that went, as it was before git saw the two as one. */
 export type Index = Map<string, string>
-export const indexOf = (files: ChangedFile[]): Index => new Map(files.flatMap((file) => (file.index === undefined ? [] : [[file.path, file.index]])))
+export const indexOf = (files: ChangedFile[]): Index => new Map(files.flatMap((file) => (file.index === undefined ? [] : [[file.path, file.index], ...(file.oldPath && file.status !== 'C' ? [[file.oldPath, GONE] as [string, string]] : [])])))
 
 /** The index the user knows after ticking `paths` (null: all files) on a list that showed `shown`, when `now` is what came of it. */
 export function known(shown: Index, now: Index, paths: string[] | null): Index {

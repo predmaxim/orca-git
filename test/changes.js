@@ -2,7 +2,7 @@
 const root = '/project'
 const head = 'a'.repeat(40)
 const calls = []
-let panel, listeners, holdStage = null, commitAnswer = null, blob = 0
+let panel, listeners, holdStage = null, holdCommit = null, commitAnswer = null, blob = 0
 let files = [
   { status: 'M', path: 'src/review.ts', staged: 'part', index: 'M1' },
   { status: 'M', path: 'src/ui/diff.ts', staged: 'none' },
@@ -39,12 +39,15 @@ window.bridge = () => {
             if (arg.on) put(f.path)
             else { f.staged = 'none'; delete f.index }
           }
-          return { ok: true, changes: list() }
+          return { ok: true, message: '', changes: list() }
         }
         if (name === 'changes.commit') {
           if (commitAnswer) { const answer = commitAnswer; commitAnswer = null; return answer }
           if (arg.stamp !== list().stamp) return { ok: false, message: 'The index changed', moved: true }
           files = files.filter((f) => !f.index)
+          // git has committed, and a post-commit hook still runs.
+          if (holdCommit) { const wait = holdCommit; holdCommit = null; await wait }
+          listeners['changes.committed']?.({ root, message: arg.message })
           return { ok: true, message: 'Committed.' }
         }
         throw Error(name)
@@ -164,6 +167,58 @@ async function run() {
   await until(() => title().value === '' && files.length === 1 && row('later.ts'), 'Ctrl+Enter commits, and the rest is listed')
   expect(sent('changes.commit').at(-1).message === 'Fix it all\n\n- one\n- two\n' && body().value === '', 'title, empty line, description: ' + sent('changes.commit').at(-1).message)
   expect($('.banner.show')?.textContent.includes('Committed.') && button().disabled, 'the banner says so')
+
+  // While the commit runs the text is locked, and the index it empties is no other hand's.
+  put('later.ts')
+  changed()
+  await until(() => states() === 'on on', 'the last file is in')
+  type(title(), 'Slow')
+  let finish
+  holdCommit = new Promise((done) => (finish = done))
+  button().click()
+  await until(() => title().readOnly && button().disabled, 'the form waits for the commit')
+  changed()
+  await pause(250)
+  expect(notice().hidden, 'the commit itself is no news')
+  finish()
+  await until(() => title().value === '' && !title().readOnly, 'the form is free again')
+  // A frame made anew while the commit runs gives its text back when the commit is through; other text stays.
+  for (const [typed, left] of [['Slow', ''], ['The next one', 'The next one']]) {
+    files = [{ status: 'M', path: 'slow.ts', staged: 'all', index: 'M' + ++blob }]
+    changed()
+    await until(() => row('slow.ts'), 'a file to commit')
+    type(title(), 'Slow')
+    holdCommit = new Promise((done) => (finish = done))
+    button().click()
+    await until(() => title().readOnly, 'the commit runs')
+    mount()
+    await until(() => title()?.value === 'Slow', 'the text is in the fresh frame')
+    type(title(), typed)
+    finish()
+    await until(() => title().value === left, 'after the commit the form holds: ' + title().value)
+    type(title(), '')
+  }
+  // Two ticks that git makes one rename of.
+  files = [{ status: 'A', path: 'new.ts', staged: 'all', index: 'n1' }, { status: 'D', path: 'old.ts', staged: 'none' }]
+  changed()
+  await until(() => row('old.ts'), 'a file moved by hand')
+  type(title(), 'Move it')
+  const answer = panel.contentWindow.orca.plugin.request
+  panel.contentWindow.orca.plugin.request = async (name, arg) => {
+    if (name === 'changes.stage') files = [{ status: 'R', path: 'new.ts', oldPath: 'old.ts', staged: 'all', index: 'n1' }]
+    return name === 'changes.stage' ? { ok: true, message: '', changes: list() } : answer(name, arg)
+  }
+  box('old.ts').click()
+  await until(() => !row('old.ts') && states() === 'on on', 'the two are one row')
+  changed()
+  await pause(250)
+  expect(notice().hidden, 'an own rename is no news: ' + notice().textContent)
+  panel.contentWindow.orca.plugin.request = answer
+  type(title(), '')
+  // A new worker: what an agent did while none ran is read.
+  files = [{ status: 'M', path: 'idle.ts', staged: 'none' }]
+  listeners['worker.started']({})
+  await until(() => row('idle.ts'), 'a new worker asks for the list')
 
   // A conflict has no box and holds the commit; no changes, no form.
   files = [{ status: 'U', path: 'both.ts', staged: 'conflict' }, { status: 'M', path: 'a.ts', staged: 'all', index: 'M' }]
