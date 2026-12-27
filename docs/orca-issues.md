@@ -51,3 +51,40 @@ Draft, 2026-11-15, not published (the user's decision: write it down, publish la
 **Alternatives considered.** A plugin's trusted worker can run the `orca agent launch` CLI itself, but that goes around the plugin API and its capabilities, and has no way to reach an existing chat.
 
 Update 2026-12-10: the CLI can reach a chat now (`orca agent send <orca_session_id>`, Orca 1.4.304), and Orca documents that a worker keeps `ORCA_USER_DATA_PATH` so its `orca` CLI reaches the running app. The plugin sends review notes to the chats of the workspace that way (the user's decision, 2026-12-10), marked `shortcut:` in `src/worker/orcaCli.ts`; item 3 of the proposal, or stablyai/orca#43729 / #47854, would replace it. The worker finds the CLI through the plugin's Orca CLI setting, else `ORCA_CLI_COMMAND` (stablyai/orca#55770, open), else by name in `PATH`; with an AppImage-based Orca on Linux the name finds Orca itself, because `AppRun` puts the app's folder first on `PATH` (commented on stablyai/orca#55758 by the user's decision, 2026-12-10: https://github.com/stablyai/orca/issues/55758#issuecomment-7599993915). When #55770 ships, the setting is needed only where `ORCA_CLI_COMMAND` is missing.
+
+## 4. Plugin API: a custom editor names its tab
+
+Draft, 2026-12-28, not published. Checked against v1.4.324 and `main`: a tab in `edit` mode is labelled with its file's name (`editor-labels.ts`), `editor.open` takes `{ workspaceId, path }` only, and the frame's types have no title. No duplicate found by the GitHub search API ("plugin editor title", "custom editor tab title", "plugin tab name"). Related: #19826 and its PR #57712 (a plugin panel as a tab, with the manifest's fixed title), #64583 (Orca's own diff tab with a plugin's content and a `title`), #57620 (a title for a terminal pane), #84511 (`editor.open` picks one of the plugin's editors).
+
+Title: `[Feature]: Plugin API: let a custom editor set the title of its tab`
+
+**Problem or use case**
+
+A custom editor's tab is always labelled with the name of its file. That is right for an editor of that file, and wrong for one that shows something else.
+
+My plugin ([predmaxim/orca-git](https://github.com/predmaxim/orca-git)) shows diffs in one tab per repository. A plugin cannot open a tab without a file, so the tab is a custom editor on an anchor file, `.orca-git-log.gitdiff`, and it steps through the changed files with ← / →. Whatever file it shows, the tab says `.orca-git-log.gitdiff`. With several workspaces and split groups there is no telling these tabs apart, or seeing which file one of them is on, without opening it. Orca's own diff tabs say `upload.ts (diff)`.
+
+A viewer that shows one part of its document at a time (a notebook page, a sheet of a workbook, a query and its result) has the same need.
+
+**Proposed solution**
+
+One method next to `setViewState` on the frame's document API:
+
+```ts
+/** Names this tab, for an editor that shows something other than its file; null goes back to the file's name. */
+orca.document.setTitle(title: string | null): void
+```
+
+- Plain text on one line, cut at a length such as 120 characters; no icon, no markup.
+- It applies while the plugin's editor is the tab's view. The source view, a disabled plugin or a closed tab goes back to the file's name.
+- Orca keeps the last title with the tab, as it keeps the view state: the frame is unloaded in a background tab, which is when the label matters most.
+- The file stays visible where it identifies the document: the tab's hover card, the path in the editor's header, the unsaved-changes dialog. So a plugin cannot pass its tab off as another file, and its own icon stays on the tab.
+- No new capability: the frame only names its own tab.
+
+I would be glad to send the PR.
+
+**Alternatives or additional context**
+
+- A `title` in `editor.open` would name the tab when it opens, but not when the editor moves to another file inside it.
+- One anchor file per shown file gives right names today, but leaves a tab for each file looked at, and a wrong name after the first step inside a tab.
+- Renaming the anchor file on disk does not help: Orca marks the open tab as renamed and keeps its label.
