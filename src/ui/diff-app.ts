@@ -82,6 +82,11 @@ async function show(): Promise<void> {
   if (mine !== token) return
   // The same opening read again (a new tab reads when it starts and on diff.show): the view stays, so its scroll to the note still comes.
   if (view && state && state.open === shownOpen) {
+    // What is being written stays under the version it is about: the files are read again once the editor closes.
+    if (state.working && view.notes?.writing()) {
+      waiting = true
+      return
+    }
     if (waiting) view.notes?.hold(t('diffOpenWaits'), false)
     waiting = false
     // The working copy has no commit to hold it still: another list of files is drawn anew, the same one reads its file again.
@@ -92,7 +97,7 @@ async function show(): Promise<void> {
   // What the user typed is not dropped for another opening (a click in Files or on a note of another commit): the view stays and says why.
   // Waiting first: hold() may step the view to the editor's file, and that step must not reach the worker.
   waiting = view !== null
-  if (waiting && view!.notes?.hold(t('diffOpenWaits'), !state?.review)) return
+  if (waiting && view!.notes?.hold(t('diffOpenWaits'), !(state?.review || state?.working))) return
   waiting = false
   view?.dispose()
   view = null
@@ -109,7 +114,7 @@ async function show(): Promise<void> {
     const scroll = before ? (before.path === state.files[state.index]?.path ? before.top : undefined) : !reveal && left?.open === state.open && left.index === state.index && left.whole === wholeFile && typeof left.top === 'number' ? left.top : undefined
     view = mountDiff(app, {
       root: state.root,
-      review: state.review, branch: state.branch, head: state.head, view: state.view, historical: state.historical, source: state.reveal, list: state.list, reason: state.reason,
+      review: state.review, working: state.working, branch: state.branch, head: state.head, view: state.view, historical: state.historical, source: state.reveal, list: state.list, reason: state.reason,
       files: state.files,
       index: state.index,
       mode: prefs.diffMode ?? (innerWidth < 1100 ? 'unified' : 'split'),

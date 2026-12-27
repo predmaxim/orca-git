@@ -2527,6 +2527,9 @@ orca.plugin.on('worker.started', () => {
   void changes.load()
 })
 
+orca.plugin.on('notes.changed', ({ root }: { root: string }) => {
+  if (root === repo?.root) changes.notes()
+})
 orca.plugin.on('changes.committed', ({ root, message }: { root: string; message: string }) => changes.committed(root, message))
 let changesTimer: ReturnType<typeof setTimeout> | undefined
 orca.plugin.on('changes.changed', ({ root }: { root: string }) => {

@@ -218,8 +218,34 @@ async function run() {
   fail = false
   await working.reload()
   expect(box.querySelector('.d-row'), 'the same diff comes back after a failure')
-  window.orca.plugin.request = request
   working.dispose()
+  {
+    // Notes there need no review: the button to write one, the version the diff was read at, and the uncommitted files as the view.
+    calls.length = 0
+    const blob = 'd'.repeat(40)
+    window.orca.plugin.request = async (name, input) => {
+      const answer = await request(name, input)
+      return name==='range.diff' ? {...answer, oldBlob:'1'.repeat(40), newBlob:blob} : answer
+    }
+    const noted = mountDiff(box, {...options, root:'/working', mode:'split', working:true, branch:'topic', head:to, files:[{path:'b.txt', status:'M', from:to, to:'worktree'}]})
+    await frame()
+    await frame()
+    expect(box.querySelector('.review-btn') && calls.find(([name])=>name==='notes.review')[1].view.to==='worktree', 'the notes of the uncommitted files are asked for')
+    box.querySelector('.diff-lines').dataset.pick = 'new'
+    const picked = document.createRange()
+    picked.selectNodeContents(box.querySelector('.diff-lines .d-code[data-new="3"]'))
+    getSelection().removeAllRanges()
+    getSelection().addRange(picked)
+    expect(noted.notes.addFromSelection() && noted.notes.writing(), 'a selection opens the editor')
+    const area = box.querySelector('.d-note-input')
+    area.value = 'why?'
+    area.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true}))
+    await frame()
+    const saved = calls.find(([name])=>name==='notes.add')?.[1]
+    expect(saved?.draft.blob===blob && saved.draft.rev===to && saved.view.to==='worktree' && !noted.notes.writing(), 'the note is about the version shown: ' + JSON.stringify(saved))
+    window.orca.plugin.request = request
+    noted.dispose()
+  }
   // Orca's editor zoom: the code takes the new size, and the line at the top of the view stays there, rows out of view included.
   const zoomed = mountDiff(box, {...options, root:'/zoom', mode:'split', wholeFile:true, files:[{...wfile, path:'z.txt'}]})
   await frame()

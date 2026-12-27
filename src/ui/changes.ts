@@ -26,6 +26,8 @@ export interface ChangesView {
   unfolded(): void
   /** A commit with this message went through in `root`, asked by this frame or by the one before it. */
   committed(root: string, message: string): void
+  /** The review notes changed: how many stand in each file is read again. */
+  notes(): void
   /** A new worker: what the one before ran is never reported. */
   restarted(): void
   /** The file the Diff tab shows from this list; null: it shows something else. */
@@ -44,6 +46,8 @@ export function mountChanges(section: Section, host: ChangesHost): ChangesView {
   let moves: IndexMoves | null = null
   let currentPath: string | null = null
   let stale = false
+  /** Threads not resolved, by the path of their file. */
+  let threads: Record<string, number> = {}
   let reads = 0
   /** The first press of Commit after `moves`: the next one commits. */
   let armed = false
@@ -93,6 +97,7 @@ export function mountChanges(section: Section, host: ChangesHost): ChangesView {
     moves = null
     base = null
     currentPath = null
+    threads = {}
     let draft: Partial<Draft> = {}
     try {
       draft = JSON.parse((next && localStorage.getItem(draftKey(next))) || '{}')
@@ -208,7 +213,8 @@ export function mountChanges(section: Section, host: ChangesHost): ChangesView {
       h('span', { class: 'status-letter' }, file.status),
       fileIcon(path),
       h('span', { class: 'name' }, path.slice(slash)),
-      h('span', { class: 'dir' }, h('bdi', { dir: 'ltr' }, path.slice(0, Math.max(0, slash - 1))))
+      h('span', { class: 'dir' }, h('bdi', { dir: 'ltr' }, path.slice(0, Math.max(0, slash - 1)))),
+      threads[path] ? h('span', { class: 'ft-count ft-notes', title: `${t('notesButton')}: ${threads[path]}` }, icon('note'), String(threads[path])) : ''
     )
   }
 
@@ -311,13 +317,24 @@ export function mountChanges(section: Section, host: ChangesHost): ChangesView {
     const mine = ++reads
     try {
       const next = await api.changes(at)
-      if (mine === reads && at === root) show(next)
+      if (mine !== reads || at !== root) return
+      show(next)
+      void readThreads()
     } catch (caught) {
       if (mine !== reads || at !== root) return
       list = null
       sync()
       files.replaceChildren(h('div', { class: 'sec-note' }, errorMessage(caught)))
     }
+  }
+
+  async function readThreads(): Promise<void> {
+    const at = root
+    if (!at || !list?.total || host.folded()) return
+    const next = await api.changesNotes(at).catch(() => threads)
+    if (at !== root || JSON.stringify(next) === JSON.stringify(threads)) return
+    threads = next
+    draw()
   }
 
   function current(path: string | null): void {
@@ -332,6 +349,7 @@ export function mountChanges(section: Section, host: ChangesHost): ChangesView {
   return {
     load,
     committed,
+    notes: () => void readThreads(),
     restarted: () => {
       running.clear()
       sync()

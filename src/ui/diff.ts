@@ -17,6 +17,8 @@ export type DiffMode = 'split' | 'unified'
 
 export interface DiffOptions {
   review?: boolean
+  /** The files are the uncommitted ones, against the working copy. */
+  working?: boolean
   branch?: string
   head?: string
   /** The review view the files are of, with its commit count; absent for the whole branch. */
@@ -221,8 +223,8 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
   // Next to the body, not in it: render() replaces what the body holds.
   const overview = mountOverview(body)
   const draftHost = h('div', { class: 'd-draft-host' })
-  const notes = options.review && options.branch && options.head ? mountNotes({
-    branch: options.branch, head: options.head, view: options.view, historical: options.historical, source: options.source, draftHost,
+  const notes = (options.review || options.working) && options.branch && options.head ? mountNotes({
+    branch: options.branch, head: options.head, view: options.view, working: options.working, historical: options.historical, source: options.source, draftHost,
     root,
     files,
     agent: options.noteAgent,
@@ -596,6 +598,8 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
       const file = files[index]
       if (!file || !diff) return
       const mine = ++token
+      // The threads are placed on the file as it is now, also where the diff itself is the same.
+      void notes?.load()
       try {
         const next = await api.rangeDiff(root, file, wholeFile)
         if (mine !== token || (!failed && JSON.stringify(next) === JSON.stringify(diff))) return
