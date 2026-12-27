@@ -69,10 +69,10 @@ export interface KeyBinding {
 
 export const KEYS: readonly KeyBinding[] = [
   { id: 'area1', code: 'Digit1', scope: 'anywhere', label: 'sectionBranches', shown: '1' },
-  { id: 'area2', code: 'Digit2', scope: 'anywhere', label: 'sectionCommits', shown: '2' },
-  { id: 'area3', code: 'Digit3', scope: 'anywhere', label: 'sectionFiles', shown: '3' },
-  { id: 'area4', code: 'Digit4', scope: 'anywhere', label: 'sectionDetails', shown: '4' },
-  { id: 'area5', code: 'Digit5', scope: 'anywhere', label: 'sectionChanges', shown: '5' },
+  { id: 'area2', code: 'Digit2', scope: 'anywhere', label: 'sectionChanges', shown: '2' },
+  { id: 'area3', code: 'Digit3', scope: 'anywhere', label: 'sectionCommits', shown: '3' },
+  { id: 'area4', code: 'Digit4', scope: 'anywhere', label: 'sectionFiles', shown: '4' },
+  { id: 'area5', code: 'Digit5', scope: 'anywhere', label: 'sectionDetails', shown: '5' },
   { id: 'diff', code: 'Digit0', scope: 'anywhere', label: 'keyDiffTab', shown: '0' },
   { id: 'search', code: 'Slash', scope: 'anywhere', label: 'keySearch', shown: '/' },
   { id: 'help', code: 'Slash', shift: true, scope: 'anywhere', label: 'keyHelp', shown: '?' },

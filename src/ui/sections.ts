@@ -93,7 +93,8 @@ export function createColumn(ids: SectionId[], prefs: SectionPrefs, onChange: ()
       const open = !prefs.collapsed[id]
       part.root.classList.toggle('collapsed', !open)
       part.root.classList.toggle('slim', slim.has(id))
-      part.root.style.flexGrow = sized(id) ? String(prefs.weights[id]) : ''
+      // Only the ratio counts, but CSS hands out no more than the sum when it is under 1, and the column would end in the air.
+      part.root.style.flexGrow = sized(id) ? String(prefs.weights[id] * 1000) : ''
       part.toggle.setAttribute('aria-expanded', String(open))
       part.toggle.firstElementChild!.replaceWith(icon(open ? 'chevronDown' : 'chevronRight'))
       if (part.splitter) part.splitter.hidden = !sized(id) || !openAbove(index)

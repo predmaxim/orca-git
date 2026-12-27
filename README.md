@@ -276,7 +276,7 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   A letter that changes the repository asks first: Cherry-Pick, Revert, Merge, Undo Commit, Fixup, Drop
   and Rebase onto get a confirmation (also from the menu), the others open their own dialog, except
   Checkout, which asks only when uncommitted changes are in the way (see below).
-  - Anywhere in the panel: `1` `2` `3` `4` go to Branches, Commits, Files and Details and `5` to Changes (a folded
+  - Anywhere in the panel: `1` to `5` go to Branches, Changes, Commits, Files and Details, down the column (a folded
     section opens first); `0` brings up the Diff tab as it was left (or, if the repository has none
     yet, opens the current file of the selection); `Shift+Z` folds or unfolds the current section;
     `/` searches it (Branches, Commits and Files have a search field); `Shift+R` Refresh (the banner says
