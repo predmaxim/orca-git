@@ -59,9 +59,14 @@ is lower than the form, the whole section scrolls.
 in a terminal; while it runs, the button waits. A refusal (a hook, no name or email, a lock of another git) shows git's own words
 under the form. After success the fields empty, and the log, the branches and the list are read again.
 
-**Other writers.** Agents stage and commit in the same worktree. The list carries a stamp of the index (its entries and their blobs), and
-Commit sends it back: when the index is another one by then, nothing is committed, the list is read again, and the form says that the
-index changed.
+**Other writers.** Agents stage and commit in the same worktree, and the list follows the index, so a file of an agent can join it
+while the user types. Two guards:
+
+- When the index changes by another hand while the form has text, a line over Commit names the files that came in or went out, until the
+  user closes it, ticks a box or commits. While it stands, Commit asks once more in place, as Delete does in the Notes list: the first
+  press turns it into "Commit 3 files?", the second commits.
+- The list carries a stamp of the index (its entries and their blobs), and Commit sends back the one of the list shown. When the index is
+  another one by then, which is the moment before the list follows, nothing is committed, the list is read again, and the line above appears.
 
 **When the list is read.** When the section opens, when the panel gets the focus, on Refresh, after every action of the panel, when the index
 changes, and when an agent finishes a turn. An edit saved in between, outside of git, shows at the next of these: git has no event
