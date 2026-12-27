@@ -601,6 +601,11 @@ input[type='radio'] {
   flex-direction: column;
 }
 
+.slim .ch-list {
+  flex: none;
+  min-height: 0;
+}
+
 .ch-row {
   padding: 0 8px 0 6px;
 }

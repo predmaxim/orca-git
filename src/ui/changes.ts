@@ -327,6 +327,8 @@ export function mountChanges(section: Section, host: ChangesHost): ChangesView {
     files.querySelector('.current')?.scrollIntoView({ block: 'nearest' })
   }
 
+  // One line tall until there is a list, also when the panel finds no repository.
+  sync()
   return {
     load,
     committed,

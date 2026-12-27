@@ -2,6 +2,7 @@
 const root = '/project'
 const head = 'a'.repeat(40)
 const calls = []
+let noRepo = false
 let panel, listeners, holdStage = null, holdCommit = null, commitAnswer = null, blob = 0
 let files = [
   { status: 'M', path: 'src/review.ts', staged: 'part', index: 'M1' },
@@ -24,6 +25,7 @@ window.bridge = () => {
       async request(name, arg) {
         calls.push([name, arg])
         if (name === 'reveal.take') return null
+        if (name === 'repo.resolve' && noRepo) return { ok: false, reason: 'No repository here' }
         if (name === 'repo.resolve') return { ok: true, repo: { root, workspaceId: root, name: 'project', head: { hash: head, branch: 'main' }, operation: null, todoOnly: false, autostashOnly: false } }
         if (name === 'repo.refs') return { head: { hash: head, branch: 'main' }, locals: [], remotes: [], tags: [], users: [], me: null }
         if (name === 'repo.watch' || name === 'changes.open') return { ok: true }
@@ -88,6 +90,12 @@ const changed = () => listeners['changes.changed']({ root })
 const notice = () => $('.ch-notice')
 
 async function run() {
+  noRepo = true
+  mount()
+  await until(() => $('.col-section[data-section="changes"]'), 'the panel starts')
+  await pause(100)
+  expect($('.col-section[data-section="changes"]').getBoundingClientRect().height < 60, 'without a repository the section takes no room')
+  noRepo = false
   mount()
   await until(() => row('src/review.ts'), 'the list is shown')
   expect($$('.col-section').map((s) => s.dataset.section).join() === 'branches,changes,commits,files,details', 'Changes stands between Branches and Commits')
