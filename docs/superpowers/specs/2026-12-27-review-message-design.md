@@ -107,8 +107,12 @@ more than about 250 thousand tokens, the switch to the one-line form past 16,000
 
 - **The guide's line is stricter**: "read it first, unless its full text is in your context. A summary of it does not
   count." With the prototype's line ("read it unless its text is already in your context") Sonnet took its own compaction
-  summary, which said the guide was read, for the guide: it did not read it in 5 chats of 6 (Opus 5.6 read it in 5 of 5). With the new line it read it in
-  8 of 8, Opus 5.6 in 5 of 5, and the next note in the same chat still did not make either read it again (17 of 17).
+  summary, which said the guide was read, for the guide. Checked apart from the way the guide was read before the compaction
+  (Claude Code adds its own reminder for a file read with Read): 16 Sonnet chats, 4 for each line and each of Bash and Read.
+  With the prototype's line 1 of 8 opened the guide after the compaction, with the new one 8 of 8. Opus 5.6 opened it
+  with both, 5 of 5 each. The next note in the same chat did not make either read it again (17 of 17).
+- A review skill edited in place keeps its path, so the guide keeps its name: an agent that has read the skill in this chat gets
+  no sign to read it again.
 - `Reviewed in:` goes only with the first send of a thread; a reply names `notes.md`, which has it.
 - The head of `notes.md` holds the form of the answer and no more; the rest is in the guide.
 - The one-line prompt is checked before anything is written, so a refused path leaves no folder.
