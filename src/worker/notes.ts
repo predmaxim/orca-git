@@ -93,14 +93,14 @@ const failed = (error: unknown): { ok: false; reason: string } => ({ ok: false, 
 
 export const listNotes = (store: NoteStore, root: string): Promise<ReviewNote[]> => read(store, root)
 
-export function addNote(store: NoteStore, root: string, draft: unknown, now = Date.now(), branch?: string, range?: ReviewNote['range']): Promise<NoteResult> {
+export function addNote(store: NoteStore, root: string, draft: unknown, now = Date.now(), branch?: string, range?: ReviewNote['range'], working?: true): Promise<NoteResult> {
   return serial(async () => {
     const notes = await read(store, root)
     if (notes.length >= MAX_NOTES) return { ok: false, reason: t('notesFull') }
     const checked = checkDraft(draft)
     if (!checked) return { ok: false, reason: t('noteInvalid') }
     const { body, images, ...anchor } = checked
-    const note: ReviewNote = { ...anchor, ...(branch ? { branch } : {}), ...(range ? { range } : {}), id: newId(), createdAt: now, messages: [{ id: newId(), author: 'user', body, at: now, ...(images ? { images } : {}) }] }
+    const note: ReviewNote = { ...anchor, ...(branch ? { branch } : {}), ...(range ? { range } : {}), ...(working ? { working } : {}), id: newId(), createdAt: now, messages: [{ id: newId(), author: 'user', body, at: now, ...(images ? { images } : {}) }] }
     try {
       await store.set(noteKey(root, note.id), note)
     } catch (error) {

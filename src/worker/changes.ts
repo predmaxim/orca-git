@@ -8,7 +8,7 @@ import { operationInProgress, operationRefusal } from './rebase.ts'
 import { emptyTree } from './selection.ts'
 
 /** A file of the status, with HEAD's version of it (`<mode> <hash>`; of `oldPath` when it was renamed), zeros when HEAD has none. */
-interface Entry extends ChangedFile { was?: string }
+export interface Entry extends ChangedFile { was?: string }
 
 /** The letter of the whole change from HEAD to the working copy, from the index's letter and the file's. */
 function letterOf(x: string, y: string): string {
@@ -42,7 +42,8 @@ export function parseStatus(stdout: string): { head: string | null; files: Entry
         path,
         ...(oldPath ? { oldPath } : {}),
         staged: x === '.' ? 'none' : y === '.' ? 'all' : 'part',
-        ...(x === '.' ? {} : { index: `${parts[4]}${parts[7].slice(0, 16)}`, was: `${parts[3]} ${parts[6]}` })
+        ...(x === '.' ? {} : { index: `${parts[4]}${parts[7].slice(0, 16)}` }),
+        was: `${parts[3]} ${parts[6]}`
       })
     } else if (kind === 'u') {
       // u <XY> <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>
@@ -63,7 +64,7 @@ export function parseStatus(stdout: string): { head: string | null; files: Entry
 
 const rank = (file: ChangedFile): number => (file.staged === 'conflict' ? 0 : file.status === '?' ? 2 : 1)
 
-async function status(git: Git): Promise<{ head: string | null; files: Entry[] }> {
+export async function status(git: Git): Promise<{ head: string | null; files: Entry[] }> {
   // --no-optional-locks: a plain status writes the index it has refreshed, and the watcher would read the list again for it.
   const read = parseStatus(await git.out(['--no-optional-locks', '-c', 'status.renames=true', 'status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all', '--find-renames', '--ignore-submodules=dirty']))
   return { head: read.head, files: read.files.sort((a, b) => rank(a) - rank(b) || a.path.localeCompare(b.path)) }

@@ -21,6 +21,7 @@ import { readHeadReview as currentReview, readReviewView, reviewFilesBetween, re
 import { readFileDiff } from './diff.ts'
 import { emptyTree, readRangeDiff, readSelectionFiles, readWorktreeDiff } from './selection.ts'
 import { commitChanges, readChanges, stageChanges } from './changes.ts'
+import { branchName, workingReview, workingThreads } from './workingReview.ts'
 import { findNoteCommit } from './noteCommit.ts'
 import { changedBy, isAncestor, outdatedAtHead, placeNotes, reviewThreads, reviewAnchor, legacyOwner, setPlaceLog, type Hunk } from './notePlace.ts'
 import { addNote, agentKey, checkDraft, includeNote, deleteNotes, diffKey, editMessage, fitList, listNotes, markSent, markUnsent, pendingRoots, removeMessage, replyNote, resendNote, resolveNote, setAnswers, setNotesLog } from './notes.ts'
@@ -464,9 +465,11 @@ async function workingDiff(root: unknown): Promise<DiffTabState | null> {
   const changes = await readChanges(git)
   const from = changes.head ?? (await emptyTree(git))
   const files = changes.files.map(({ status, path, oldPath }): SelectionFile => ({ status: status === '?' ? 'A' : status, path, ...(oldPath ? { oldPath } : {}), from: status === '?' ? null : from, to: WORKTREE }))
-  if (!files.length) return { root, working: true, files, index: 0, open: target.open, reason: t('changesNone') }
+  // What the notes of the tab go by; before the first commit there is no version to write one against.
+  const review = changes.head ? { branch: await branchName(git, changes.head), head: changes.head } : {}
+  if (!files.length) return { root, working: true, ...review, files, index: 0, open: target.open, reason: t('changesNone') }
   const at = files.findIndex((file) => file.path === target.path)
-  return { root, working: true, files, index: at < 0 ? Math.max(0, Math.min(target.index, files.length - 1)) : at, open: target.open }
+  return { root, working: true, ...review, files, index: at < 0 ? Math.max(0, Math.min(target.index, files.length - 1)) : at, open: target.open }
 }
 
 async function visibleDiff(root: string): Promise<DiffTabState | null> {
@@ -640,6 +643,14 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   handle('changes.list', async ({ root }) => readChanges(await gitFor(root)))
+
+  handle('changes.notes', async ({ root }) => {
+    const git = await gitFor(root)
+    const notes = (await listNotes(orca.storage, git.root)).filter((n) => n.branch && n.resolvedAt === undefined)
+    const count: Record<string, number> = {}
+    if (notes.length) for (const n of (await workingThreads(git, notes, blobPairs)).notes) if (n.reviewPath && !n.outdated) count[n.reviewPath] = (count[n.reviewPath] ?? 0) + 1
+    return count
+  })
 
   handle('changes.stage', async ({ root, paths, on }) => {
     const git = await gitFor(root)
@@ -909,6 +920,19 @@ export default function activate(orca: OrcaWorkerApi): void {
     return snapshot
   }
 
+  /** Whether a request is about the uncommitted files, by the view it names. */
+  const isWorking = (view: any): boolean => view?.to === WORKTREE
+
+  /** The branch now, for a request about the uncommitted files; refused when it is not the one the frame shows. */
+  const checkedWorking = async (git: Git, branch?: string) => {
+    const review = await workingReview(git)
+    if (branch !== undefined && branch !== review.branch) throw new Error(t('reviewRangeChanged'))
+    return review
+  }
+
+  /** What a change of a stored note is checked against. Without the review mode the branch is enough: the notes are those of the uncommitted files. */
+  const noteScope = async (git: Git, branch?: string, head?: string) => ((await isReviewMode(git.root)) ? checkedReview(git, branch, head) : checkedWorking(git, branch))
+
   /**
    * `review` showing `view`, or the whole branch without one; refused when the view is no longer valid. `head`: the HEAD the
    * frame shows. A view has the same files at any HEAD; the whole branch at an older one is not the current files, so it is refused.
@@ -922,11 +946,21 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   handle('notes.review', async ({ root, branch, head, view }) => {
     const git = await gitFor(root)
+    if (isWorking(view)) {
+      await checkedWorking(git, branch)
+      const told = await ingestWarning(git.root)
+      const { notes, cut } = fitList((await workingThreads(git, await listNotes(orca.storage, git.root), blobPairs)).notes)
+      return { notes, legacy: [], warning: [told, cut ? t('notesCut', { count: cut }) : ''].filter(Boolean).join(' ') }
+    }
     const review = await checkedReview(git, branch, head)
     const shown = await viewOf(git, review, view, head)
     let warning = await ingestWarning(git.root)
     const stored = await listNotes(orca.storage, git.root)
-    const { notes: placed, legacy } = await reviewThreads(git, stored, review, blobPairs, shown.view && { to: shown.view.to, files: shown.files })
+    const threads = await reviewThreads(git, stored, review, blobPairs, shown.view && { to: shown.view.to, files: shown.files })
+    const { legacy } = threads
+    // The commits do not have the code of a note on an uncommitted file yet: it is not outdated, it waits in the Changes section.
+    const { held } = threads.notes.some(n => n.working && n.outdated) ? await workingThreads(git, stored.filter(n => n.working && n.branch === review.branch), blobPairs) : { held: new Set<string>() }
+    const placed = threads.notes.filter(n => !n.outdated || !held.has(n.id))
     // In the whole branch too: its Outdated group names the commit. On the stored lines: a view put its own in `placed`.
     const byId = new Map(stored.map(n => [n.id, n]))
     const changed = await changedBy(git, placed.filter(n => n.outdated).map(n => ({ ...byId.get(n.id)!, outdated: true as const })), review.head, blobPairs)
@@ -947,9 +981,10 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   handle('drafts.place', async ({ root, branch, head, view, anchors }) => {
     const git = await gitFor(root)
-    const review = await checkedReview(git, branch, head)
     if (!Array.isArray(anchors) || anchors.length > MAX_DRAFTS) throw new Error(t('noteInvalid'))
-    const shown = await viewOf(git, review, view, head)
+    if (isWorking(view)) await checkedWorking(git, branch)
+    const review = isWorking(view) ? await workingReview(git, anchors.flatMap((d) => (typeof d?.anchor?.path === 'string' ? [d.anchor] : []))) : await checkedReview(git, branch, head)
+    const shown: { files: SelectionFile[]; view?: ViewRange } = isWorking(view) ? review : await viewOf(git, review as HeadReview, view, head)
     return Promise.all(anchors.map(async (d) => {
       const anchor = checkDraft({ ...d.anchor, quote: '', body: 'draft' })
       if (!anchor) return {}
@@ -960,7 +995,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (shown.view && typeof d.version === 'string' && d.version !== shown.view.to && (await isAncestor(git, shown.view.to, d.version)) === true) return { branch: owner }
       const at = await reviewAnchor(git, anchor, shown.files, blobPairs)
       const file = at && shown.files.find(f => f.path === at.reviewPath)
-      return { branch: owner, ...(at && file ? { at: { ...draftCoordinates(anchor), start: at.start, end: at.end, path: anchor.side === 'old' ? file.oldPath ?? file.path : file.path, rev: anchor.side === 'old' ? file.from : file.to, blob: anchor.side === 'old' ? file.oldBlob : file.newBlob }, path: file.path } : {}) }
+      return { branch: owner, ...(at && file ? { at: { ...draftCoordinates(anchor), start: at.start, end: at.end, path: anchor.side === 'old' ? file.oldPath ?? file.path : file.path, rev: anchor.side === 'old' ? file.from : file.to === WORKTREE ? review.head : file.to, blob: anchor.side === 'old' ? file.oldBlob : file.newBlob }, path: file.path } : {}) }
     }))
   })
 
@@ -1055,6 +1090,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     const checked = await withImages(git, draft?.images)
     if (!checked.ok) return checked
     try {
+      if (isWorking(view)) {
+        const working = await checkedWorking(git, branch)
+        // The file may have changed since the tab read it. The note is about the version shown, which reading it has stored: it is
+        // carried to the later one like any other note.
+        const known = checkDraft(draft) && (await git.run(['cat-file', '-t', draft.blob])).stdout.trim() === 'blob'
+        if (!known) return { ok: false, reason: t('reviewRangeChanged') }
+        return told(key, await addNote(orca.storage, key, { ...draft, images: checked.images }, Date.now(), working.branch, undefined, true), checked.images)
+      }
       const review = await checkedReview(git, branch, head)
       const shown = await viewOf(git, review, view)
       const to = shown.view?.to ?? head ?? review.head
@@ -1072,9 +1115,10 @@ export default function activate(orca: OrcaWorkerApi): void {
   const noteAction = (name: string, run: (input: any) => Promise<NoteResult>) => handle(name, async input => {
     try {
       const git = await gitFor(input.root)
-      const review = await checkedReview(git, input.branch, input.head)
       const [note] = (await listNotes(orca.storage, git.root)).filter(n => n.id === input.id)
       if (!note) return { ok: false, reason: t('noteMissing') }
+      // A note on uncommitted code needs no review, nor a base for one.
+      const review = note.working ? await checkedWorking(git, input.branch) : await noteScope(git, input.branch, input.head)
       if (note.branch !== review.branch && (note.branch || !(await reviewThreads(git, [note], review, blobPairs)).notes.length)) return { ok: false, reason: t('reviewRangeChanged') }
       return await run(input)
     } catch (error) { return { ok: false, reason: errorText(error) } }
@@ -1131,7 +1175,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     let gone: ReviewNote[]
     try {
       // All: the threads a cut list did not show go too.
-      const review = await checkedReview(git, branch, head)
+      const review = await noteScope(git, branch, head)
       const candidates = (await listNotes(orca.storage, key)).filter(n => all === true || (Array.isArray(ids) && ids.includes(n.id)))
       const scope = await reviewThreads(git, candidates, review, blobPairs)
       gone = await deleteNotes(orca.storage, key, [...scope.notes, ...(all === true ? [] : scope.legacy)].map(n => n.id))
@@ -1230,10 +1274,11 @@ export default function activate(orca: OrcaWorkerApi): void {
    * the session `target` names (a chat through Orca's CLI, a terminal agent when it is free), or, without either, types it into the
    * earlier agent's terminal when it is free; a failed delivery takes the mark off again.
    */
-  const sendNotes = async (git: Git, key: string, ids: unknown, agent: unknown, branch: string | undefined, head: string | undefined, allowOutdated: boolean, target?: unknown): Promise<{ ok: true; review: string; to: 'same' | 'new' | 'session' } | { ok: false; reason: string }> => {
+  const sendNotes = async (git: Git, key: string, ids: unknown, agent: unknown, branch: string | undefined, head: string | undefined, allowOutdated: boolean, target?: unknown, working = false): Promise<{ ok: true; review: string; to: 'same' | 'new' | 'session' } | { ok: false; reason: string }> => {
     // Not resolved, not waiting for an answer (one send at a time per thread), with text not sent.
     const unsentNotes = async () => (await listNotes(orca.storage, key)).filter((n) => Array.isArray(ids) && ids.includes(n.id) && stateOf(n) === 'unsent')
-    const reviewed = await checkedReview(git, branch, head)
+    let reviewed: { branch: string; head: string; from: string; files: SelectionFile[] } = working ? await checkedWorking(git, branch) : await checkedReview(git, branch, head)
+    const still = () => (working ? checkedWorking(git, reviewed.branch) : checkedReview(git, reviewed.branch, reviewed.head, reviewed.from))
     if (!(await unsentNotes()).length) return { ok: false, reason: t('reviewNothing') }
     // A named kind always starts a new agent; none (absent or null) means the earlier one, whose terminal takes only a prompt that can be typed.
     const named = agent !== undefined && agent !== null
@@ -1258,19 +1303,21 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     // Before the threads are read: git takes a while, and an edit saved meanwhile would be marked sent with text the notes file
     // does not have. A note's lines, side and blob never change, so the threads read below get the same marks.
-    const projection = await reviewThreads(git, await unsentNotes(), reviewed, blobPairs)
+    const uncommitted = working ? await workingThreads(git, await unsentNotes(), blobPairs) : null
+    if (uncommitted) reviewed = uncommitted.review
+    const projection = uncommitted ?? (await reviewThreads(git, await unsentNotes(), reviewed as HeadReview, blobPairs))
     const outdated = new Set(projection.notes.filter(n => n.outdated).map(n => n.id))
     // An outdated thread sent before goes only on its own; one never sent goes with the others.
     const eligible = new Map(projection.notes.filter(n => !n.outdated || allowOutdated || neverSent(n)).map(n => [n.id, n]))
     // Also before the threads are read: the commit that changed an outdated thread's lines, for the agent.
     const changed = await changedBy(git, [...eligible.values()].filter(n => n.outdated), reviewed.head, blobPairs)
-    await checkedReview(git, reviewed.branch, reviewed.head, reviewed.from)
+    await still()
     // The threads and their NEW messages as they are now, after the waits above: what the notes file says is what gets marked.
     const notes = (await unsentNotes()).flatMap(n => {
       const at = eligible.get(n.id)
       if (!at) return []
       const file = !at.outdated && reviewed.files.find(f => f.path === at.reviewPath)
-      return [file ? { ...n, path: n.side === 'old' ? file.oldPath ?? file.path : file.path, start: at.start, end: at.end, blob: (n.side === 'old' ? file.oldBlob : file.newBlob)!, rev: (n.side === 'old' ? file.from : file.to)! }
+      return [file ? { ...n, working: undefined, path: n.side === 'old' ? file.oldPath ?? file.path : file.path, start: at.start, end: at.end, blob: (n.side === 'old' ? file.oldBlob : file.newBlob)!, rev: (n.side === 'old' ? file.from : file.to)! }
         : changed.has(n.id) ? { ...n, changedBy: changed.get(n.id) } : n]
     })
     if (!notes.length) return { ok: false, reason: t('reviewNothing') }
@@ -1298,7 +1345,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     let terminalId = ''
     let notFree = false
     try {
-      await checkedReview(git, reviewed.branch, reviewed.head, reviewed.from)
+      await still()
       if (same) {
         // Checked as late as possible: the agent may have been given work since the menu opened.
         if (!(await isFree(same))) {
@@ -1345,13 +1392,13 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { ok: true, review, to: same ? 'same' : session ? 'session' : 'new' }
   }
 
-  handle('notes.send', async ({ root, ids, agent, branch, head, outdated, target }) => {
+  handle('notes.send', async ({ root, ids, agent, branch, head, outdated, target, working }) => {
     const git = await gitFor(root)
     const key = git.root
     if (sending.has(key)) return { ok: false, reason: t('reviewBusy') }
     sending.add(key)
     try {
-      return await sendNotes(git, key, ids, agent, branch, head, outdated === true && Array.isArray(ids) && ids.length === 1, target)
+      return await sendNotes(git, key, ids, agent, branch, head, outdated === true && Array.isArray(ids) && ids.length === 1, target, working === true)
     } catch (error) {
       return { ok: false, reason: errorText(error) }
     } finally {

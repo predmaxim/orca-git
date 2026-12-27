@@ -85,6 +85,26 @@ export async function readSelectionFiles(git: Git, hashes: string[]): Promise<Se
   return [...result, ...[...found.values()].flat()].sort((a, b) => a.path.localeCompare(b.path) || position.get(a.to)! - position.get(b.to)!)
 }
 
+/** The largest file whose working copy is stored for notes. */
+const MAX_NOTED = 5 * 1024 * 1024
+
+/**
+ * Stores the working copy of `paths` as blobs and answers their ids: a note on an uncommitted file is about that version, and
+ * git compares it with later ones only while it has it. Nothing refers to such a blob until the file is committed as it is, so
+ * git's own clean-up takes it (after two weeks, `gc.pruneExpire`). Links, folders, files over 5 MiB and names with a line break
+ * have none.
+ */
+export async function storeBlobs(git: Git, paths: string[]): Promise<Map<string, string>> {
+  const files = paths.filter((path) => {
+    const stat = /[\r\n]/.test(path) ? undefined : lstatSync(join(git.root, path), { throwIfNoEntry: false })
+    return stat?.isFile() && stat.size <= MAX_NOTED
+  })
+  if (!files.length) return new Map()
+  const result = await git.run(['hash-object', '-w', '--stdin-paths'], { input: files.map((path) => `${path}\n`).join('') })
+  const ids = result.stdout.trim().split('\n')
+  return new Map(result.ok && ids.length === files.length ? files.map((path, i) => [path, ids[i]]) : [])
+}
+
 /**
  * The diff of one file from commit `from` to the working copy. `from` null: a file git does not track, shown whole. The reads
  * take no optional locks: `git diff` would write the index it has refreshed, which the watcher follows.
@@ -96,13 +116,16 @@ export async function readWorktreeDiff(git: Git, from: string | null, path: stri
   if (from === null && lstatSync(join(git.root, path)).isSymbolicLink()) {
     return { path, hunks: [{ oldStart: 0, newStart: 1, section: '', lines: [{ kind: '+', new: 1, text: readlinkSync(join(git.root, path)) }] }] }
   }
-  const diff = ['--no-optional-locks', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--full-index', `-U${wholeFile ? 1_000_000 : 3}`]
+  const command = ['--no-optional-locks', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--full-index', `-U${wholeFile ? 1_000_000 : 3}`]
   const paths = [...(oldPath && oldPath !== path ? [literal(oldPath)] : []), literal(path)]
-  const args = from === null ? [...diff, '--no-index', '--', '/dev/null', `./${path}`] : [...diff, '-M', from, '--', ...paths]
+  const args = from === null ? [...command, '--no-index', '--', '/dev/null', `./${path}`] : [...command, '-M', from, '--', ...paths]
   const result = await git.run(args)
   // --no-index ends with 1 when the two differ, which they do.
   const stdout = from === null && result.code === 1 ? result.stdout : stdoutOf(args, result)
-  return { path, ...(oldPath ? { oldPath } : {}), ...parseUnifiedDiff(stdout) }
+  const { newBlob, ...diff } = parseUnifiedDiff(stdout)
+  // The version a note on this diff is about; none when the file was written between the two reads.
+  const stored = (await storeBlobs(git, [path])).get(path)
+  return { path, ...(oldPath ? { oldPath } : {}), ...diff, ...(stored && (from === null || stored === newBlob) ? { newBlob: stored } : {}) }
 }
 
 /** The diff of one file between two revisions; `from` null means the empty tree. */
