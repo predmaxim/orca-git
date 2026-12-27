@@ -6,6 +6,7 @@ import type {
   BackupDelete,
   BranchAction,
   BranchActionResult,
+  ChangesResult,
   CheckResult,
   CommitDetails,
   DiffTabState,
@@ -121,6 +122,10 @@ export const api = {
   backupCheck: (root: string, kind: 'branch' | 'tag', name: string): Promise<{ ok: true } | { ok: false; reason: string }> =>
     call('backup.check', { root, kind, name }),
   resetCheck: (root: string, target: string): Promise<ResetCheck> => call('reset.check', { root, target }, LONG),
+  changes: (root: string): Promise<ChangesResult> => call('changes.list', { root }, LONG),
+  changesStage: (root: string, paths: string[] | null, on: boolean): Promise<{ ok: true; changes: ChangesResult } | { ok: false; message: string }> => call('changes.stage', { root, paths, on }, LONG),
+  changesCommit: (root: string, message: string, stamp: string, id: string): Promise<ActionResult & { moved?: true }> => call('changes.commit', { root, message, stamp, id }, LONG),
+  changesOpen: (root: string, path: string): Promise<{ ok: boolean; reason?: string }> => call('changes.open', { root, path }, LONG),
   fetch: (root: string, id: string): Promise<ActionResult> => call('repo.fetch', { root, id }, LONG),
   pushCheck: (root: string): Promise<{ ok: true; plan: PushPlan } | { ok: false; reason: string }> => call('push.check', { root }, LONG),
   push: (root: string, push: PushRequest, id: string): Promise<PushResult> => call('push.run', { root, push, id }, LONG),

@@ -16,6 +16,7 @@ import { computeGraph, graphSvg, NARROW_LANE_WIDTH, ROW_HEIGHT, TWO_LINE_NODE_Y,
 import { showMenu, type MenuEntry } from './menu.ts'
 import { mountPanelKeys } from './panelkeys.ts'
 import { readView, writeView, type FileSearch, type PanelView } from './panelview.ts'
+import { mountChanges } from './changes.ts'
 import { createColumn, normalizeSections, type SectionId, type SectionPrefs } from './sections.ts'
 import { pickLocale, setLocale, t, type MessageKey } from '../shared/i18n.ts'
 
@@ -158,7 +159,7 @@ const viewport = h('div', { class: 'viewport', tabindex: 0, role: 'grid', 'aria-
 const empty = h('div', { class: 'empty' })
 const logPane = h('section', { class: 'pane log' }, header, viewport, empty)
 
-const column = createColumn(['branches', 'commits', 'files', 'details'], prefs.sections, onSections)
+const column = createColumn(['branches', 'changes', 'commits', 'files', 'details'], prefs.sections, onSections)
 column.section('branches').body.append(treeSearch, tree)
 column.section('commits').body.append(commitSearchRow, filterRow, logPane)
 const filesSection = column.section('files')
@@ -185,12 +186,20 @@ filesSection.header.append(
 )
 renderFilesNote(t('filesPlaceholder'))
 const detailsPane = column.section('details').body
+const changes = mountChanges(column.section('changes'), {
+  root: () => repo?.root ?? null,
+  folded: () => activeSections().collapsed.changes,
+  run: (button, call, show) => networkRun(button, call, show),
+  report: (root, result) => showNetworkResult(root, result),
+  open: (root, path) => void openTab(() => api.changesOpen(root, path))
+})
 
 app.append(toolbar, banner, column.element)
 
 function onSections(): void {
   if (!reviewing) savePrefs()
   if (detailsStale) updateDetails()
+  changes.unfolded()
 }
 
 const TWO_LINE_BELOW = 520
@@ -741,6 +750,7 @@ async function refreshAll(): Promise<void> {
   refreshing = (async () => {
     if (!repo) return start()
     const root = repo.root
+    void changes.load()
     let result: RepoResult
     try {
       result = await api.resolve(root)
@@ -847,6 +857,7 @@ function setRepo(next: RepoInfo, reset = false, requestedCommit = false): void {
     document.title = t('docTitle', { name: next.name })
     void api.watch(next.root).catch(() => undefined)
   }
+  void changes.load()
   if (next.operation) showOperationBanner()
   void loadRefs()
   filterReload = reloadLog(same && !reset)
@@ -946,6 +957,7 @@ function leaveRepo(reason: string): void {
   renderRows()
   updateFiles()
   updateDetails()
+  void changes.load()
 }
 
 // ---------- Filters ----------
@@ -1522,7 +1534,7 @@ orca.plugin.on('drafts.changed', notesChanged)
 function setModeLayout(active: boolean): void {
   if (active !== reviewing) {
     reviewing = active
-    reviewSections = normalizeSections({ collapsed: { branches: true, commits: true, details: true } })
+    reviewSections = normalizeSections({ collapsed: { branches: true, changes: true, commits: true, details: true } })
     column.setPrefs(activeSections())
   }
   reviewButton.setAttribute('aria-pressed', String(active))
@@ -1656,6 +1668,7 @@ function openFile(index: number, note?: string): void {
   currentFile = selectionFiles[index].path
   rememberView()
   drawFiles()
+  changes.current(null)
   const root = repo.root
   const file = selectionFiles[index]
   void openTab(() => reviewing ? api.openReviewDiff(root, file, note, snapshot?.branch, viewOf(snapshot)) : api.openDiff(root, filesHashes, file, note))
@@ -2371,8 +2384,10 @@ function markCurrentFile(path: string): void {
 }
 
 // The Diff tab stepped to another file: highlight it here too, if it is still in this selection. No diff.open: it is already shown.
-orca.plugin.on('diff.current', ({ root, path }: { root: string; path: string }) => {
-  if (root === repo?.root) markCurrentFile(path)
+orca.plugin.on('diff.current', ({ root, path, working }: { root: string; path: string; working?: true }) => {
+  if (root !== repo?.root) return
+  changes.current(working ? path : null)
+  if (!working) markCurrentFile(path)
 })
 
 // The Diff tab opened a review note in its own commit: select that commit and its file here, leaving the keyboard where it is.
@@ -2468,6 +2483,7 @@ const area = (id: SectionId, target: () => HTMLElement | null, search?: HTMLInpu
 mountPanelKeys({
   areas: {
     branches: area('branches', () => treeStop(tree), treeSearch),
+    changes: area('changes', () => treeStop(column.section('changes').body)),
     commits: area('commits', () => viewport, searchInput),
     files: area('files', () => treeStop(filesPane), filesSearch.input),
     details: area('details', () => detailsPane.querySelector<HTMLElement>('.cl-head'))
@@ -2504,8 +2520,16 @@ orca.plugin.on('worker.started', () => {
   // A late fetch or push it kept the button off for is never posted either.
   fetchButton.disabled = false
   pushButton.disabled = false
+  changes.restarted()
   // The watcher went with the worker Orca stopped: the new one watches the repository again, or the log stops following it.
   if (repo) void api.watch(repo.root).catch(() => undefined)
+})
+
+let changesTimer: ReturnType<typeof setTimeout> | undefined
+orca.plugin.on('changes.changed', ({ root }: { root: string }) => {
+  if (root !== repo?.root) return
+  clearTimeout(changesTimer)
+  changesTimer = setTimeout(() => void changes.load(), 150)
 })
 
 orca.plugin.on('repo.changed', ({ root }: { root: string }) => {

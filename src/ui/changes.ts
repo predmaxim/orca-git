@@ -1,0 +1,318 @@
+// The Changes section: the uncommitted files with a checkbox each, and the form that commits what is in the index.
+import type { ActionResult, ChangedFile, ChangesResult } from '../shared/protocol.ts'
+import { t } from '../shared/i18n.ts'
+import { api, errorMessage } from './api.ts'
+import { boxOf, commitMessage, indexMoves, indexOf, known, type Index, type IndexMoves } from './changesmodel.ts'
+import { h, icon, mountTree } from './dom.ts'
+import { fileIcon } from './fileicons.ts'
+import { statusName } from './format.ts'
+import type { Section } from './sections.ts'
+
+export interface ChangesHost {
+  /** The repository the panel shows. */
+  root(): string | null
+  folded(): boolean
+  /** Runs a change with `button` off until git ends, however long its hooks take, and shows what came of it. */
+  run(button: HTMLButtonElement, call: (id: string) => Promise<ActionResult>, show: (result: ActionResult) => void): Promise<void>
+  /** Says in the panel's banner how a commit in `root` ended. */
+  report(root: string, result: ActionResult): void
+  open(root: string, path: string): void
+}
+
+export interface ChangesView {
+  /** Reads the list again; a folded section only once it opens. */
+  load(): Promise<void>
+  /** The sections were folded or opened. */
+  unfolded(): void
+  /** A new worker: what the one before ran is never reported. */
+  restarted(): void
+  /** The file the Diff tab shows from this list; null: it shows something else. */
+  current(path: string | null): void
+}
+
+interface Draft { title: string; body: string }
+const draftKey = (root: string) => `git-log.commit.${root}`
+
+export function mountChanges(section: Section, host: ChangesHost): ChangesView {
+  let root: string | null = null
+  let list: ChangesResult | null = null
+  /** The index as the user knows it: what they saw before they began to write, and their own ticks since. Null: they have seen none yet. */
+  let base: Index | null = null
+  /** What another hand did to the index while the form has text. */
+  let moves: IndexMoves | null = null
+  let currentPath: string | null = null
+  let stale = false
+  let reads = 0
+  /** The first press of Commit after `moves`: the next one commits. */
+  let armed = false
+  let running = false
+  /** Ticks go to git one after another: two at once would meet the lock of the index. */
+  let ticks: Promise<unknown> = Promise.resolve()
+
+  const files = h('div', { class: 'ch-list' })
+  const title = h('input', { class: 'field', type: 'text', placeholder: t('changesTitle'), 'aria-label': t('changesTitle'), oninput: () => typed() })
+  const body = h('textarea', { class: 'field', rows: 2, placeholder: t('changesBody'), 'aria-label': t('changesBody'), oninput: () => typed() })
+  const notice = h('div', { class: 'warning ch-notice', role: 'status', hidden: true })
+  const error = h('div', { class: 'ch-error', role: 'alert' })
+  const count = h('span', { class: 'muted' })
+  const commitButton = h('button', { class: 'btn primary', onclick: () => void commit(), onblur: () => arm(false) }, t('changesCommit'))
+  const form = h('div', { class: 'ch-form', hidden: true, onkeydown: (event: KeyboardEvent) => {
+    if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey)) return
+    event.preventDefault()
+    void commit()
+  } }, title, body, notice, error, h('div', { class: 'ch-foot' }, count, commitButton))
+  section.body.append(files, form)
+
+  const written = () => Boolean(title.value.trim() || body.value.trim())
+
+  function typed(): void {
+    error.textContent = ''
+    arm(false)
+    keepDraft()
+    sync()
+  }
+
+  function keepDraft(): void {
+    if (!root) return
+    try {
+      if (written()) localStorage.setItem(draftKey(root), JSON.stringify({ title: title.value, body: body.value } satisfies Draft))
+      else localStorage.removeItem(draftKey(root))
+    } catch {
+      // A refused localStorage only costs the text after the panel closes.
+    }
+  }
+
+  /** The panel shows another repository: its own list and its own text. */
+  function enter(next: string | null): void {
+    root = next
+    list = null
+    moves = null
+    base = null
+    currentPath = null
+    let draft: Partial<Draft> = {}
+    try {
+      draft = JSON.parse((next && localStorage.getItem(draftKey(next))) || '{}')
+    } catch {
+      // Not ours: an empty form.
+    }
+    title.value = typeof draft?.title === 'string' ? draft.title : ''
+    body.value = typeof draft?.body === 'string' ? draft.body : ''
+    error.textContent = ''
+    arm(false)
+    draw()
+  }
+
+  /** Why Commit is off, or null. */
+  function blocked(): string | null {
+    if (!list?.staged) return t('changesNothing')
+    if (list.conflicts) return t('changesConflicts')
+    return title.value.trim() ? null : t('changesNeedTitle')
+  }
+
+  function arm(on: boolean): void {
+    if (armed === on) return
+    armed = on
+    sync()
+  }
+
+  /** The form and the header, from the state. */
+  function sync(): void {
+    section.setSummary(list?.total ? t('changesSummary', { staged: list.staged, total: list.total }) : '')
+    form.hidden = !list?.total
+    section.setSlim(!list?.total)
+    count.textContent = t('changesCount', { count: list?.staged ?? 0 })
+    const why = blocked()
+    commitButton.disabled = running || why !== null
+    commitButton.title = why ?? t('changesCommitTip')
+    commitButton.textContent = armed ? t('changesCommitSure', { count: list?.staged ?? 0 }) : t('changesCommit')
+    notice.hidden = !moves
+    if (!moves) return
+    const said = [['changesCame', moves.came], ['changesWent', moves.went], ['changesRestaged', moves.changed]] as const
+    notice.replaceChildren(
+      icon('warning'),
+      h('div', null, h('b', null, t('changesOther')), ...said.flatMap(([key, paths]) => (paths.length ? [h('div', null, t(key, { paths: paths.join(', ') }))] : []))),
+      h('button', { class: 'tool', title: t('dismiss'), 'aria-label': t('dismiss'), onclick: () => settle() }, icon('close'))
+    )
+  }
+
+  /** The user has seen the index as it is. */
+  function settle(): void {
+    base = indexOf(list?.files ?? [])
+    moves = null
+    armed = false
+    sync()
+  }
+
+  /** Shows `next`; `ticked`: it came of the user's own tick of these files (null: all). */
+  function show(next: ChangesResult, ticked?: string[] | null): void {
+    const now = indexOf(next.files)
+    if (ticked !== undefined) base = known(indexOf(list?.files ?? []), now, ticked)
+    const same = JSON.stringify(list) === JSON.stringify(next)
+    list = next
+    const found = base && written() ? indexMoves(base, now) : null
+    if (!found) base = now
+    if (JSON.stringify(found) !== JSON.stringify(moves)) armed = false
+    moves = found
+    if (same) sync()
+    else draw()
+  }
+
+  function box(state: 'on' | 'part' | 'off', name: { put: string; take: string; part: string }, paths: string[] | null): HTMLInputElement {
+    const label = state === 'on' ? name.take : state === 'part' ? name.part : name.put
+    const input = h('input', { type: 'checkbox', tabIndex: -1, title: label, 'aria-label': label, checked: state === 'on', onclick: (event: Event) => {
+      event.stopPropagation()
+      // The box shows what the index holds: it changes with the list that comes back.
+      event.preventDefault()
+      input.classList.add('ch-busy')
+      tick(paths, state !== 'on')
+    } })
+    input.indeterminate = state === 'part'
+    return input
+  }
+
+  function row(key: string, cls: string, input: HTMLElement | null, open: (() => void) | null, tip: string, ...parts: (Node | string)[]): HTMLElement {
+    return h('div', {
+      class: `ft-row ch-row ${cls}`, dataset: { key }, role: 'treeitem', title: tip, onclick: () => (open ? open() : input?.click()),
+      // Space on the row is its checkbox, as in a list of checkboxes.
+      onkeydown: (event: KeyboardEvent) => {
+        if (event.key !== ' ' || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return
+        event.preventDefault()
+        input?.click()
+      }
+    }, input ?? h('span', { class: 'ch-nobox' }), ...parts)
+  }
+
+  const fileRow = (file: ChangedFile): HTMLElement => {
+    const { path } = file
+    const slash = path.lastIndexOf('/') + 1
+    const conflict = file.staged === 'conflict'
+    const names = { put: t('changesPut', { path }), take: t('changesTake', { path }), part: t('changesPartTip', { path }) }
+    return row(
+      `/${path}`,
+      `st-${file.status === '?' ? 'N' : file.status}${currentPath === path ? ' current' : ''}`,
+      conflict ? null : box(boxOf([file]), names, [path]),
+      () => {
+        current(path)
+        if (root) host.open(root, path)
+      },
+      conflict ? t('changesConflictTip') : `${statusName(file.status) ?? file.status}: ${file.oldPath ? `${file.oldPath} → ` : ''}${path}`,
+      h('span', { class: 'status-letter' }, file.status),
+      fileIcon(path),
+      h('span', { class: 'name' }, path.slice(slash)),
+      h('span', { class: 'dir' }, h('bdi', { dir: 'ltr' }, path.slice(0, Math.max(0, slash - 1))))
+    )
+  }
+
+  function draw(): void {
+    sync()
+    if (!list) return files.replaceChildren(...(root ? [h('div', { class: 'sec-note' }, t('diffLoading'))] : []))
+    if (!list.total) return files.replaceChildren(h('div', { class: 'sec-note' }, t('changesNone')))
+    const names = { put: t('changesPutAll'), take: t('changesTakeAll'), part: t('changesPutAll') }
+    const state = list.total > list.files.length ? (list.staged ? 'part' : 'off') : boxOf(list.files)
+    const all = list.files.some((file) => file.staged !== 'conflict') ? [row('', 'ch-all', box(state, names, null), null, '', t('changesAll'))] : []
+    const rows = [...all, ...list.files.map(fileRow)]
+    mountTree(files, rows, rows.map(() => 0), 'ft')
+    if (list.total > list.files.length) files.append(h('div', { class: 'sec-note' }, t('changesMore', { count: list.total - list.files.length })))
+  }
+
+  function tick(paths: string[] | null, on: boolean): void {
+    const at = root
+    if (!at) return
+    ticks = ticks.then(async () => {
+      // A read under way is of the index before the tick.
+      ++reads
+      try {
+        const result = await api.changesStage(at, paths, on)
+        if (at !== root) return
+        error.textContent = result.ok ? '' : result.message
+        if (result.ok) return show(result.changes, paths)
+      } catch (caught) {
+        if (at !== root) return
+        error.textContent = errorMessage(caught)
+      }
+      list = null
+      await read()
+    })
+  }
+
+  async function commit(): Promise<void> {
+    const at = root
+    if (!at || !list || running || blocked()) return
+    if (moves && !armed) {
+      arm(true)
+      commitButton.focus()
+      return
+    }
+    const { stamp } = list
+    const text = commitMessage(title.value, body.value)
+    armed = false
+    running = true
+    error.textContent = ''
+    sync()
+    await host.run(commitButton, (id) => api.changesCommit(at, text, stamp, id), (result) => {
+      running = false
+      if (result.ok) {
+        try {
+          localStorage.removeItem(draftKey(at))
+        } catch {
+          // The text shows again when the panel starts anew.
+        }
+      }
+      // Another repository is shown by now, or it went well: the banner says it. A refusal stands by the form it is about.
+      if (result.ok || at !== root) host.report(at, result)
+      if (at !== root) return
+      if (result.ok) {
+        title.value = body.value = ''
+        settle()
+      } else error.textContent = result.message
+      sync()
+      void load()
+    })
+    // Also after a failure of the request itself, which the host has shown; git may still run after Orca's time limit, and keeps the button off.
+    if (!commitButton.disabled) running = false
+    sync()
+  }
+
+  async function load(): Promise<void> {
+    if (host.root() !== root) enter(host.root())
+    // After the ticks: a list that has one before its own answer would take it for another hand's.
+    for (let last; last !== ticks; ) await (last = ticks)
+    await read()
+  }
+
+  async function read(): Promise<void> {
+    const at = root
+    if (!at) return
+    stale = host.folded()
+    if (stale) return section.setSummary('')
+    const mine = ++reads
+    try {
+      const next = await api.changes(at)
+      if (mine === reads && at === root) show(next)
+    } catch (caught) {
+      if (mine !== reads || at !== root) return
+      list = null
+      sync()
+      files.replaceChildren(h('div', { class: 'sec-note' }, errorMessage(caught)))
+    }
+  }
+
+  function current(path: string | null): void {
+    if (path === currentPath) return
+    currentPath = path
+    for (const el of files.querySelectorAll<HTMLElement>('.ch-row')) el.classList.toggle('current', path !== null && el.dataset.key === `/${path}`)
+    files.querySelector('.current')?.scrollIntoView({ block: 'nearest' })
+  }
+
+  return {
+    load,
+    restarted: () => {
+      running = false
+      sync()
+    },
+    unfolded: () => {
+      if (stale && !host.folded()) void load()
+    },
+    current
+  }
+}

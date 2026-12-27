@@ -5,6 +5,7 @@ import { h, icon } from './dom.ts'
 import { changeBlocks, changedRange, hiddenBefore, splitRows, type ChangeKind } from './diffmodel.ts'
 import { fileIcon } from './fileicons.ts'
 import { shortHash, statusName } from './format.ts'
+import { WORKTREE } from '../shared/changes.ts'
 import { t } from '../shared/i18n.ts'
 import { highlightLines, languageFor, loadLanguage, markRange } from './highlight.ts'
 import { findKey, withKey } from './keys.ts'
@@ -177,7 +178,7 @@ export function showDiffPlaceholder(container: HTMLElement): void {
 }
 
 /** Shows `files[index]` in the container and loads the notes; Alt+↑/↓ moves between files, F7 between changes, Ctrl+Shift+A notes the selection. */
-export function mountDiff(container: HTMLElement, options: DiffOptions): { notes: NotesView | null; dispose(): void } {
+export function mountDiff(container: HTMLElement, options: DiffOptions): { notes: NotesView | null; place(): { path?: string; top: number }; reload(): Promise<void>; keepPlace(change: () => void): void; dispose(): void } {
   const { root, files, onPrefs, onIndex, onNoteAgent } = options
   let index = Math.max(0, Math.min(options.index, files.length - 1))
   let mode = options.mode
@@ -323,7 +324,7 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
       ...(caption ? [h('span', { class: 'diff-caption muted', title: caption }, caption)] : [])
     )
     const rev = (hash: string | null, where: string) =>
-      h('div', { class: 'diff-rev', title: hash ?? '' }, icon('lock'), h('span', { class: 'hash' }, hash ? shortHash(hash) : t('diffFromEmpty')), h('bdi', { class: 'path', dir: 'ltr' }, where))
+      h('div', { class: 'diff-rev', title: hash === WORKTREE ? '' : hash ?? '' }, hash === WORKTREE ? null : icon('lock'), h('span', { class: 'hash' }, hash === WORKTREE ? t('changesWorking') : hash ? shortHash(hash) : t('diffFromEmpty')), h('bdi', { class: 'path', dir: 'ltr' }, where))
     // An added file has no old version, a deleted one no new version: that half says so.
     revs.replaceChildren(rev(letter === 'A' ? null : file.from, file.oldPath ?? file.path), rev(letter === 'D' ? null : file.to, file.path))
     counter.textContent = t('diffFileCounter', { index: index + 1, count: files.length })
@@ -585,6 +586,24 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
   })
   return {
     notes,
+    /** The file shown and how far it is scrolled, for a view that takes over from this one. */
+    place: () => ({ path: files[index]?.path, top: body.scrollTop }),
+    /** Reads the file shown again, for a working copy that may have changed; the same diff is left as it is, with its selection. */
+    async reload() {
+      const file = files[index]
+      if (!file || !diff) return
+      const mine = ++token
+      try {
+        const next = await api.rangeDiff(root, file, wholeFile)
+        if (mine !== token || JSON.stringify(next) === JSON.stringify(diff)) return
+        const top = body.scrollTop
+        diff = next
+        render()
+        body.scrollTop = top
+      } catch (error) {
+        if (mine === token) body.replaceChildren(h('div', { class: 'diff-note error' }, errorMessage(error)))
+      }
+    },
     /** Runs `change`, a new size of the code, with the row at the top of the view kept in its place. */
     keepPlace(change: () => void) {
       const { left, top } = body.getBoundingClientRect()
