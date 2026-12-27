@@ -2,7 +2,7 @@
 const root = '/project'
 const head = 'a'.repeat(40)
 const calls = []
-let noRepo = false
+let noRepo = false, threads = {}
 let panel, listeners, holdStage = null, holdCommit = null, commitAnswer = null, blob = 0
 let files = [
   { status: 'M', path: 'src/review.ts', staged: 'part', index: 'M1' },
@@ -34,6 +34,7 @@ window.bridge = () => {
         if (name === 'review.mode') return { active: false }
         if (name === 'notes.list') return { notes: [] }
         if (name === 'changes.list') return list()
+        if (name === 'changes.notes') return structuredClone(threads)
         if (name === 'changes.stage') {
           if (holdStage) { const wait = holdStage; holdStage = null; await wait }
           for (const f of files) {
@@ -126,6 +127,12 @@ async function run() {
   expect(row('test/new.js').classList.contains('current') && $$('.ch-row.current').length === 1, 'the mark follows the tab')
   listeners['diff.current']({ root, path: 'src/ui/diff.ts' })
   expect(!$('.ch-row.current'), 'a file of a commit takes the mark away')
+
+  // Review notes on an uncommitted file are counted in its row.
+  threads = { 'src/ui/diff.ts': 2 }
+  listeners['notes.changed']({ root })
+  await until(() => row('src/ui/diff.ts').querySelector('.ft-notes')?.textContent === '2', 'the row counts its threads')
+  expect($$('.ch-row .ft-notes').length === 1, 'the other rows have none')
 
   // The form: off without a title, and its text outlives the frame.
   expect(button().disabled && button().title.includes('title'), 'no title, no commit')

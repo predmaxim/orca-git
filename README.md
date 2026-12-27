@@ -36,7 +36,7 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   a part of them (staged in a terminal, or the file was edited after it was ticked); empty, nothing. A click on it puts all of the
   file in, or takes it out; the file itself is never touched. **All files** does it for the whole list. A click on a row (Enter)
   opens the file in the Diff tab: all its changes, the last commit against the working copy, with the other files one arrow away;
-  Space ticks the row under the cursor. Review notes are off there, as they need a committed version. A file with a merge conflict has no
+  Space ticks the row under the cursor. Review notes work there as in a review, with the review off too (see Review notes); a row counts the threads not resolved in its file. A file with a merge conflict has no
   checkbox: resolve it and `git add` it. A repository inside this one (an agent's worktree, say) is not listed.
   Under the list, a title, a description and **Commit** (`Ctrl+Enter` in either field) commit what is in the index, with git's hooks and signing; a file
   with a dash goes with its staged part only. The text is kept until the commit succeeds. A refusal (a hook, a missing name or email)
@@ -198,6 +198,12 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   or a delete, Send again, Resolved, Open again or the opening of a note's commit is refused, the Notes
   button's text and border turn yellow, its tooltip says why, and so does
   a line at the top of the list.
+  **On uncommitted files** (opened from Changes) notes need neither the review mode nor a base branch. A note is about the version of the file
+  shown: the plugin stores that version as a git blob, so the note follows its lines when the file changes, goes to **Outdated** when they do,
+  and after the commit stands in the review of the branch; Changes then lets it go. The review does not call it outdated while its code is not committed.
+  While a note is being written, the file under it is not read again, so the text and its lines stay. The agent is told that the code is not
+  committed, and for lines changed since, how to print the version the note is about. Files over 5 MiB, links and submodules take no notes.
+  git's clean-up may drop such a version two weeks after it was stored if the file was never committed as it was: the note is then outdated.
 - **Send notes to an agent**: **To agent** in the Diff tab's header, with the count of unsent
   notes (shown while a note is unsent), opens a menu of agent kinds (the ones Orca lists, plus claude and codex; the last one used
   first): all eligible unsent notes in this review (outdated threads too while they were never sent;

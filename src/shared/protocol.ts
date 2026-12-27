@@ -226,6 +226,8 @@ export type SessionTarget = { kind: 'chat' | 'terminal'; id: string }
 export interface ReviewNote extends NoteAnchor {
   /** Commit pair in the original cumulative diff, when recorded. */
   range?: { from: string; to: string }
+  /** Written on an uncommitted file: `blob` is that version (the new side's) and `rev` the HEAD of the time. */
+  working?: true
   /** Branch chosen at creation or explicit adoption of a legacy thread. */
   branch?: string
   /** Path in the requested HEAD diff. Computed for this reply only. */
@@ -447,7 +449,7 @@ export interface DiffTabState {
   open: string
   /** The id of the note the tab scrolls to once it shows the file; every `diff.state` gives it until `diff.index` or another opening. */
   reveal?: string
-  /** The files are the uncommitted ones, against the working copy: read again, they may be others. */
+  /** The files are the uncommitted ones, against the working copy: read again, they may be others. `branch` and `head` are there for their notes, but not before the first commit. */
   working?: true
   /** The review view the files are of, with how many commits it holds; absent for the whole branch. */
   view?: ViewRange & { count: number }
@@ -487,6 +489,8 @@ declare module 'orca' {
     /** `name`: the full ref, as for `rebaseOnto`. */
     'branch.check': { input: { root: string; name: string }; output: { pushed: string[] } }
     'changes.list': { input: { root: string }; output: ChangesResult }
+    /** How many threads not resolved stand in each uncommitted file, by path. */
+    'changes.notes': { input: { root: string }; output: Record<string, number> }
     /** Puts all changes of the files into the index, or takes them out; `paths` null: every file without a conflict. Answers the list after it. */
     'changes.stage': { input: { root: string; paths: string[] | null; on: boolean }; output: { ok: boolean; message: string; changes?: ChangesResult } }
     /** Commits the index while `stamp` is still its list's; `moved`: it is not, and nothing was committed. */
@@ -505,6 +509,7 @@ declare module 'orca' {
     'diff.state': { input: { root: string }; output: DiffTabState | null }
     /** The Diff tab stepped to another file of its state. `path`: that file's, for a list of uncommitted files that has changed meanwhile. */
     'diff.index': { input: { root: string; index: number; open?: string; path?: string }; output: { ok: boolean } }
+    /** Here and in `drafts.place` and `notes.add`, a `view` with `to: 'worktree'` is the uncommitted files: no review mode is needed. */
     'notes.review': { input: { root: string; branch: string; head: string; view?: ReviewView }; output: { notes: ReviewNote[]; legacy: ReviewNote[]; warning?: string } }
     'notes.include': { input: { root: string; id: string; branch: string; head: string }; output: NoteResult }
     /** `version`: the commit the draft was typed on; a view older than it does not show the draft. */
@@ -532,7 +537,7 @@ declare module 'orca' {
     /** The main agents of the workspace now; `cli` is false when no Orca CLI on PATH can send to a chat. */
     'notes.sessionAgents': { input: { root: string }; output: { cli: boolean; agents: SessionAgent[] } }
     /** Without `agent`: to the earlier agent, typed into its terminal, when it is free (`done`), else refused. With `agent`: always a new agent of that kind. */
-    'notes.send': { input: { root: string; ids: string[]; agent?: string; branch?: string; head?: string; outdated?: boolean; target?: SessionTarget }; output: { ok: true; review: string; to: 'same' | 'new' | 'session' } | { ok: false; reason: string } }
+    'notes.send': { input: { root: string; ids: string[]; agent?: string; branch?: string; head?: string; outdated?: boolean; target?: SessionTarget; working?: boolean }; output: { ok: true; review: string; to: 'same' | 'new' | 'session' } | { ok: false; reason: string } }
     'skills.list': { input: { root: string }; output: { skills: string[] } }
     'skills.set': { input: { root: string; skills: string[] }; output: { ok: true; skills: string[] } | { ok: false; reason: string } }
     /** What the skill path field offers in `dir` (full, `~/…`, or from the repository root; '' is the root): subfolders and `.md` files, names only. */

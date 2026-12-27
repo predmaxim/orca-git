@@ -35,7 +35,7 @@ A note can be more than one of these: answer the question and make the change.
 ## For each note
 
 0. A note is a thread: it can hold earlier messages from the user and from an agent. The chat message holds what is new: answer that. When it names a file with the earlier messages, open the file only if those messages are not in your context. A notes file marks what is new with NEW. If a message has an "Images:" line, open those files: they are attached to that message.
-1. Read the selected text in its place: \`git show <commit>:<path>\` prints the version the note was written on. Then find that code in the working tree and read the function, its callers and its tests, not only the selected lines.
+1. Read the selected text in its place: \`git show <commit>:<path>\` prints the version the note was written on; a note on code not committed yet is about the file as it is in the working tree. Then find that code in the working tree and read the function, its callers and its tests, not only the selected lines.
 2. Decide the verdict: \`answered\` (a question, answered), \`confirmed\` (the claim holds, or the request is right and done), \`refuted\` (the claim does not hold, or the request should not be done — and why), \`unclear\` (you cannot tell: say what you would need to know).
 3. Back it with a fact that can be opened: a code snippet, a \`file:line\` reference, the output of a test you ran, the rule that applies, or a screenshot of the design mockup.
 4. A fix is the smallest change that settles the note. Do not widen it to code the note does not cover.

@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { WORKTREE } from '../shared/changes.ts'
 import { t } from '../shared/i18n.ts'
 import { IMAGE_ID, lastAnswer, MAX_REPLY, unsentOf, waitingFor } from '../shared/notes.ts'
 import type { NoteMessage, NoteReply, NoteVerdict, ReviewNote } from '../shared/protocol.ts'
@@ -31,7 +32,7 @@ const ANSWER_FORM = 'line 1 "verdict: answered | confirmed | refuted | unclear",
 /** The range a note was written in, and that its lines changed since: `outdated` holds its id (`outdatedAtHead`), `changedBy` names the commit. */
 const history = (n: ReviewNote, outdated: Set<string>, name = (rev: string): string => rev): string[] => [
   ...(n.range && [n.range.from, n.range.to].every((rev) => HASH.test(rev)) ? [`Reviewed in: git diff ${name(n.range.from)}..${name(n.range.to)} (git log --oneline ${name(n.range.from)}..${name(n.range.to)})`] : []),
-  ...(outdated.has(n.id) ? [`Outdated: the code at these lines changed after ${name(n.rev)}; compare with the current file before acting.`, ...(n.changedBy ? [`Changed by: ${name(n.changedBy)} (git show ${name(n.changedBy)} -- ${n.path})`] : [])] : [])
+  ...(outdated.has(n.id) ? [`Outdated: the code at these lines changed after ${n.working ? 'the note was written' : name(n.rev)}; compare with the current file before acting.`, ...(n.changedBy ? [`Changed by: ${name(n.changedBy)} (git show ${name(n.changedBy)} -- ${n.path})`] : [])] : [])
 ]
 
 const imageFiles = (m: NoteMessage, paths: ReviewPaths): string[] => {
@@ -50,7 +51,7 @@ export function notesFile(notes: ReviewNote[], paths: ReviewPaths, outdated: Set
     return [
       `## Thread ${n.id}`,
       `File: ${n.path}`,
-      `Lines: ${n.start.line}-${n.end.line}, ${n.side} side, as of commit ${n.rev} (git show ${n.rev}:${n.path})`,
+      `Lines: ${n.start.line}-${n.end.line}, ${n.side} side, ${n.rev === WORKTREE ? 'in the working copy, not committed yet' : n.working ? `as of a version never committed (git show ${n.blob})` : `as of commit ${n.rev} (git show ${n.rev}:${n.path})`}`,
       ...history(n, outdated),
       'Selected:',
       indent(n.quote),
@@ -92,7 +93,7 @@ export function chatMessage(notes: ReviewNote[], paths: ReviewPaths, guide: stri
     const fresh = unsentOf(n)
     const earlier = n.messages.length > fresh.length
     return [
-      `${notes.length > 1 ? `${i + 1}. ` : ''}Review note on ${n.path}:${n.start.line}-${n.end.line} (${n.side} side, commit ${short(n.rev)}):`,
+      `${notes.length > 1 ? `${i + 1}. ` : ''}Review note on ${n.path}:${n.start.line}-${n.end.line} (${n.side} side, ${n.rev === WORKTREE ? 'not committed yet' : n.working ? `a version never committed, git show ${short(n.blob)}` : `commit ${short(n.rev)}`}):`,
       ...history(earlier ? { ...n, range: undefined } : n, outdated, short),
       indent(n.quote, '> '),
       ...fresh.flatMap((m) => [m.body, ...imageFiles(m, paths)]),

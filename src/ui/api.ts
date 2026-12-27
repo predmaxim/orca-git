@@ -123,6 +123,8 @@ export const api = {
     call('backup.check', { root, kind, name }),
   resetCheck: (root: string, target: string): Promise<ResetCheck> => call('reset.check', { root, target }, LONG),
   changes: (root: string): Promise<ChangesResult> => call('changes.list', { root }, LONG),
+  /** Per uncommitted file with threads not resolved, how many. */
+  changesNotes: (root: string): Promise<Record<string, number>> => call('changes.notes', { root }, LONG),
   changesStage: (root: string, paths: string[] | null, on: boolean): Promise<{ ok: boolean; message: string; changes?: ChangesResult }> => call('changes.stage', { root, paths, on }, LONG),
   changesCommit: (root: string, message: string, stamp: string, id: string): Promise<ActionResult & { moved?: true }> => call('changes.commit', { root, message, stamp, id }, LONG),
   changesOpen: (root: string, path: string): Promise<{ ok: boolean; reason?: string }> => call('changes.open', { root, path }, LONG),
@@ -172,8 +174,8 @@ export const api = {
   notesDelete: (root: string, ids: string[], branch: string, head: string): Promise<{ ok: boolean; reason?: string }> => call('notes.delete', { root, ids, branch, head }),
   notesAgent: (root: string): Promise<{ agent: string | null }> => call('notes.agent', { root }),
   notesSessionAgents: (root: string): Promise<{ cli: boolean; agents: SessionAgent[] }> => call('notes.sessionAgents', { root }),
-  notesSend: (root: string, ids: string[], branch: string, head: string, agent?: string, outdated?: boolean, target?: SessionTarget): Promise<{ ok: true; review: string; to: 'same' | 'new' | 'session' } | { ok: false; reason: string }> =>
-    call('notes.send', { root, ids, branch, head, agent, outdated, target }, LONG),
+  notesSend: (root: string, ids: string[], branch: string, head: string, agent?: string, outdated?: boolean, target?: SessionTarget, working?: boolean): Promise<{ ok: true; review: string; to: 'same' | 'new' | 'session' } | { ok: false; reason: string }> =>
+    call('notes.send', { root, ids, branch, head, agent, outdated, target, working }, LONG),
   skills: (root: string): Promise<{ skills: string[] }> => call('skills.list', { root }),
   skillsSet: (root: string, skills: string[]): Promise<{ ok: true; skills: string[] } | { ok: false; reason: string }> => call('skills.set', { root, skills }),
   skillsBrowse: (root: string, dir: string): Promise<{ dirs: string[]; files: string[] }> => call('skills.browse', { root, dir }),

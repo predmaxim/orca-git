@@ -1,6 +1,7 @@
 // Review notes in the Diff tab: the selection and its button, the editor, the threads under their lines and the list of all notes.
 import type { FileDiff, NoteDraft, NoteImage, NoteMessage, NotePoint, NoteResult, NoteSide, NoteVerdict, ReviewNote, SelectionFile, SessionAgent, SessionTarget, ViewRange } from '../shared/protocol.ts'
 import { t, type MessageKey } from '../shared/i18n.ts'
+import { WORKTREE } from '../shared/changes.ts'
 import { draftCoordinates, lastAnswer, MAX_BODY, MAX_IMAGES, MAX_QUOTE, MAX_REVIEW_SKILLS, neverSent, noteBlob, noteFileIndex, stateOf, unsentOf } from '../shared/notes.ts'
 import { api, copyText, errorMessage, orca } from './api.ts'
 import type { DiffMode } from './diff.ts'
@@ -36,6 +37,8 @@ export interface NotesView {
   restore(): void
   /** The notes of the diff shown, oldest first. */
   visible(): ReviewNote[]
+  /** A note, a reply or an edit is open. */
+  writing(): boolean
   dispose(): void
 }
 
@@ -113,7 +116,7 @@ function labels(n: ReviewNote): HTMLElement[] {
 
 /** Outdated, with the commit that changed its lines in the tip when it is known; `named` says that commit in the text too. */
 const outdatedLabel = (n: ReviewNote, named: boolean) =>
-  h('span', { class: 'd-label outdated', title: n.changedBy ? t('noteOutdatedByTip', { rev: shortHash(n.changedBy) }) : t('noteOutdatedTip', { rev: shortHash(n.rev) }) },
+  h('span', { class: 'd-label outdated', title: n.changedBy ? t('noteOutdatedByTip', { rev: shortHash(n.changedBy) }) : n.working ? t('noteOutdatedWorkingTip') : t('noteOutdatedTip', { rev: shortHash(n.rev) }) },
     named && n.changedBy ? t('noteOutdatedBy', { rev: shortHash(n.changedBy) }) : t('noteOutdated'))
 
 /** A key of the editor and what it does: Enter save. The spaces are for the field's description, which reads this line; the flex gaps draw them. */
@@ -275,6 +278,8 @@ export function mountNotes(options: {
   head: string
   /** The review view the files are of; absent for the whole branch. */
   view?: ViewRange & { count: number }
+  /** The files are the uncommitted ones: a note is about the version shown, which has no commit. */
+  working?: boolean
   historical?: boolean
   source?: string
   draftHost: HTMLElement
@@ -292,7 +297,7 @@ export function mountNotes(options: {
 }): NotesView {
   const { root, files } = options
   // The worker takes a view as its two commits.
-  const view = options.view && { from: options.view.from, to: options.view.to }
+  const view = options.working ? { from: options.head, to: WORKTREE } : options.view && { from: options.view.from, to: options.view.to }
   /** The commit a draft typed here is on. */
   const version = options.view?.to ?? options.head
   let notes: ReviewNote[] = []
@@ -368,7 +373,8 @@ export function mountNotes(options: {
   }
   syncCount()
   // The rule of the panel's Files section: the file's blobs (those of the diff for M, A, D and R), none on a type change.
-  const blobOf = (side: NoteSide) => (file ? noteBlob(file, side) : undefined)
+  // An uncommitted file has the blobs of the version just read.
+  const blobOf = (side: NoteSide) => (!file ? undefined : !options.working ? noteBlob(file, side) : file.status === 'T' ? undefined : side === 'new' ? diff?.newBlob : diff?.oldBlob)
 
   function refresh(): void {
     if (editorOnly()) return
@@ -396,7 +402,10 @@ export function mountNotes(options: {
   }
 
   /** Asks the worker to show this tab at the current HEAD, with the view the panel has now: the tab names none. */
-  const rebuild = () => void api.refreshReviewDiff(root).catch(() => undefined)
+  const rebuild = () => {
+    // The tab of the uncommitted files reads itself again when they change.
+    if (!options.working) void api.refreshReviewDiff(root).catch(() => undefined)
+  }
   async function load(): Promise<void> {
     const mine = ++loads
     let list: Awaited<ReturnType<typeof api.reviewNotes>> | undefined
@@ -612,7 +621,7 @@ export function mountNotes(options: {
     if (!container?.isConnected || !diff || !file || (side !== 'old' && side !== 'new') || !selection?.rangeCount || selection.isCollapsed) return null
     const range = selection.getRangeAt(0)
     const blob = blobOf(side)
-    const rev = side === 'new' ? file.to : file.from
+    const rev = options.working ? options.head : side === 'new' ? file.to : file.from
     if (!container.contains(range.commonAncestorContainer) || !blob || !rev) return null
     const from = pointOf(container, range.startContainer, range.startOffset, side, true)
     const to = pointOf(container, range.endContainer, range.endOffset, side, false)
@@ -621,7 +630,7 @@ export function mountNotes(options: {
     const fit = anchor(sideLines(diff.hunks, side), from, to)
     if (!fit) return null
     const path = side === 'new' ? file.path : (file.oldPath ?? file.path)
-    return { path, side, blob, rev, ...(side === 'old' ? { oldTarget: file.newBlob ?? null } : {}), start: fit.start, end: fit.end, quote: fit.quote.slice(0, MAX_QUOTE) }
+    return { path, side, blob, rev, ...(side === 'old' ? { oldTarget: blobOf('new') ?? null } : {}), start: fit.start, end: fit.end, quote: fit.quote.slice(0, MAX_QUOTE) }
   }
 
   function add(): boolean {
@@ -1187,7 +1196,7 @@ export function mountNotes(options: {
     }
     let reason: string | null = null
     try {
-      const result = await api.notesSend(root, ids, options.branch, options.head, agent, outdated, target)
+      const result = await api.notesSend(root, ids, options.branch, options.head, agent, outdated, target, options.working)
       if (!result.ok) reason = result.reason
     } catch (caught) {
       reason = errorMessage(caught)
@@ -1265,7 +1274,7 @@ export function mountNotes(options: {
     // A note carried to the file shown is there, at its lines in this version.
     const index = shownIn(n)
     // A live thread the view does not show opens in the whole branch, where it can be answered.
-    const elsewhere = view !== undefined && !n.outdated && !n.reviewPath
+    const elsewhere = options.view !== undefined && !n.outdated && !n.reviewPath
     // A thread the code does not show is read here, whole.
     const whole = n.outdated || legacy.includes(n)
     const at = `${n.path}:${lineSpan(n)}`
@@ -1425,6 +1434,7 @@ export function mountNotes(options: {
       return true
     },
     visible: () => shown,
+    writing: () => editor !== null,
     dispose() {
       loads++
       closePopups()
