@@ -9,6 +9,7 @@ import { answerImages, imageKind, probes, putImage, readImage, storeImage, sweep
 import * as main from './main.ts'
 import { noteKey, notesKey } from './notes.ts'
 import { notesFile, readAnswers, reviewPaths } from './review.ts'
+import { reviewGuide } from './reviewGuide.ts'
 import { enableReview, reviewDraft, draft, fixture, host } from './testkit.ts'
 
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4, 5])
@@ -287,9 +288,9 @@ test('the images of an answer go into the thread, and the same answer read again
     await worker.request('drafts.paths', {root, branch:'main', paths:[], images:[]})
     const added = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
     const sent = (await worker.request('notes.send', { root, ids: [added.note.id], agent: 'claude' })) as any
-    const { answers, notes } = reviewPaths(root, sent.review)
-    // An answer written as the notes file tells: the picture next to the answer file, shown by its bare name.
-    assert.ok(readFileSync(notes, 'utf8').includes('saved next to the answer file and shown as `![caption](file-name.png)` with the file\'s bare name'))
+    const { answers } = reviewPaths(root, sent.review)
+    // An answer written as the guide tells: the picture next to the answer file, shown by its bare name.
+    assert.ok(reviewGuide().includes('save the image next to the answer file and show it as `![caption](file-name.png)`, with the file\'s bare name'))
     writeFileSync(join(answers, 'a.png'), PNG)
     writeFileSync(join(answers, `${added.note.id}.md`), 'verdict: answered\nfixed: no\n\nLook: ![shot](a.png)')
     const read = async (): Promise<NoteMessage[]> => (((await worker.request('notes.list', { root })) as any).notes[0].messages as NoteMessage[])

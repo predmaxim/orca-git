@@ -185,12 +185,11 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
 - **Send notes to an agent**: **To agent** in the Diff tab's header, with the count of unsent
   notes (shown while a note is unsent), opens a menu of agent kinds (the ones Orca lists, plus claude and codex; the last one used
   first): all eligible unsent notes in this review (outdated threads too while they were never sent;
-  one sent before goes again only on its own), or only those of the file shown. The plugin writes a folder
-  `.orca-git-log/review-<id>/` in the workspace with `notes.md` (every note: file, lines, the commit it
-  was written on, a `Reviewed in:` line with the `git diff` and `git log` of the range it was written in, an `Outdated:` line when HEAD changed its lines, as the Notes list marks it, with a `Changed by:` line naming the commit that changed them when it is known, the selected text, the whole thread of messages oldest first with the new ones marked NEW and each answer of the agent naming the messages it answers, and how to answer; the agent writes one answer file per thread, stored as the agent's message of that send), `SKILL.md` (a short guide for an
-  honest check of the notes, by the code's author or anyone else) and an empty `answers/`, adds `.orca-git-log/` to the repository's
-  `.git/info/exclude`, marks the notes sent and starts a new agent in that workspace whose prompt names
-  the three paths. If the agent does not start, the folder is removed and the notes go back to unsent;
+  one sent before goes again only on its own), or only those of the file shown. **A chat gets the notes in the message itself**:
+  each with its file, lines and commit, a `Reviewed in:` line with the `git diff` and `git log` of the range it was written in, an `Outdated:` line when HEAD changed its lines, as the Notes list marks it, with a `Changed by:` line naming the commit that changed them when it is known, the selected text, your new messages and the path of its answer file. Your next message in a thread goes alone: the earlier ones are only named, in `notes.md`, for an agent that does not have them. The rules of answering are in one guide, `.orca-git-log/guide-<hash>.md`: every message names it, and the agent reads it when it is not in its context, so once per chat and again after a compaction. The name comes from the text: other review skills or a new version of the guide make another file, which the agent reads; the older ones stay.
+  The plugin writes a folder `.orca-git-log/review-<id>/` in the workspace with an empty `answers/` and, when the message names it, `notes.md`: the whole threads, oldest message first, with the new ones marked NEW and each answer of the agent naming the messages it answers. The agent writes one answer file per thread, stored as the agent's message of that send. A terminal agent, and a chat when the notes take more than 16,000 characters, gets one line that names `notes.md` and the guide. The plugin adds `.orca-git-log/` to the repository's
+  `.git/info/exclude`, marks the notes sent and starts a new agent in that workspace with that line, or sends the message to
+  the agent you picked. If the agent does not start, the folder is removed and the notes go back to unsent;
   the reason shows under the button. The next send goes to that same agent, typed into its terminal, while the terminal is open in the focused workspace, the agent is `done` and the repository's path holds no character a shell reads specially; the menu then offers "to the same agent" instead of the kinds. A busy or closed agent means a new one: pick a kind. If the terminal does not take the text, the send is undone and the next one starts a new agent. 
   The menu also lists the agents running in the workspace now, main agents only (an agent's subagents and the agents
   orchestration dispatched are never listed): each chat of the workspace, as "Chat claude: <the start of its title>", and each
@@ -209,7 +208,7 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   1.4.304's has, 1.4.271's has not), so a registration left by an older Orca counts as none: register the CLI again. Without a CLI that can send, the menu offers that field and lists terminal agents only, and the plugin's log (`orca plugin logs`) says why: no CLI in `PATH`, or the CLI's own refusal. A send to an agent of the session is undone as above when it does not take the notes (a chat that
   closed since the menu opened, a refusal, a terminal that became busy), and it leaves the same agent as it was. One send per repository runs at a time, and a note waits for one
   answer at a time: while its last send has no answer it shows "Sent, no answer yet" and is not sent again.
-  A message may carry up to 5 images (PNG, JPEG, GIF or WebP, 5 MiB each). The worker keeps each as a file `.orca-git-log/images/<12 hex of its sha256>.<kind>` (the same bytes make one file; a file goes when no message uses it any more, and an upload never attached to a message goes a day later), `notes.md` lists their full paths in an `Images:` line right under the message's header line (the message's text is indented, so a line of text never passes for it) and tells the agent to open them, and an answer file that shows `![caption](file.png)` of a file right inside its `answers/` folder (the bare file name, as `notes.md` tells the agent) brings that image into the agent's message.
+  A message may carry up to 5 images (PNG, JPEG, GIF or WebP, 5 MiB each). The worker keeps each as a file `.orca-git-log/images/<12 hex of its sha256>.<kind>` (the same bytes make one file; a file goes when no message uses it any more, and an upload never attached to a message goes a day later), an `Images:` line under the message lists their full paths (in `notes.md` the message's text is indented, so a line of text never passes for it), the guide tells the agent to open them, and an answer file that shows `![caption](file.png)` of a file right inside its `answers/` folder (the bare file name, as the guide tells the agent) brings that image into the agent's message.
 - **Review skills** of a repository: under the notes in the Notes list, set up to 10 skills the agent
   takes first, in their order, before the project's own rules and skills and the plugin's guide. A skill
   is an `.md` file or a skill folder, as a full path, `~/…` or from the repository root (a trailing `/`
@@ -218,13 +217,12 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   so far: ↑ / ↓ pick, Enter or Tab take a suggestion (a folder opens in the field, a file is added), Done
   or Enter with no suggestion take the typed path (while the suggestions for what was just typed are on
   their way there are none), and with nothing typed close the field; × removes a skill. A refused path shows under the field, a refused removal
-  under the list. When notes are sent, `notes.md` lists the skills that exist then, each once, as full
-  paths in order, and the prompt tells the agent to use them first; without skills the prompt is as
-  before. The skills are kept in the plugin's storage.
+  under the list. When notes are sent, the guide lists the skills that exist then, each once, as full
+  paths in order, and tells the agent to read them first. The skills are kept in the plugin's storage.
 - **Answers under the notes**: the agent writes one file per note to `answers/<note id>.md`: `verdict:
   answered | confirmed | refuted | unclear`, optionally `fixed: yes | no`, a blank line and a very short markdown
   answer: the answer itself with the facts (code, `file:line` or a screenshot of the design mockup). The plugin's
-  guide (`SKILL.md` in the review folder) tells the agent that a note is a question, a request or a claim: a
+  guide (`.orca-git-log/guide-<hash>.md`) tells the agent that a note is a question, a request or a claim: a
   question is answered (`answered`, no code changed), a request is made at once, a claim is checked and fixed when
   it holds; a note that is wrong is argued with — the fact and what to do instead — and "I did not change this
   code" is not an answer. The review skills of the repository and the project's own rules come before the guide:

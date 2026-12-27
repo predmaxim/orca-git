@@ -1,11 +1,14 @@
-/** The guide a review folder carries as SKILL.md: how an agent works through the notes. */
-export const REVIEW_GUIDE = `# Working through review notes
+/**
+ * How an agent works through review notes, with the review skills the user added. An agent keeps it for its whole session, so it
+ * names nothing of one send.
+ */
+export const reviewGuide = (skills: string[] = []): string => `# Working through review notes
 
 The user left notes on a diff. Your value is an honest check: do not agree to be agreeable, and do not defend the code.
 
 ## Which rules apply
 
-1. The review skills listed at the top of the notes file — the user added them. They come first.
+1. The review skills the user added. They come first.${skills.length ? ` Read them first, in this order (each is a file, or a folder with a SKILL.md):\n${skills.map((path) => `   - ${path}`).join('\n')}` : ' There are none now.'}
 2. The project's own rules (AGENTS.md, CLAUDE.md, the project's skills and docs).
 3. This guide.
 
@@ -31,7 +34,7 @@ A note can be more than one of these: answer the question and make the change.
 
 ## For each note
 
-0. A note is a thread: it can hold earlier messages from the user and from an agent. Read the whole thread; answer the messages marked NEW. If a message has an "Images:" line, open those files: they are attached to that message.
+0. A note is a thread: it can hold earlier messages from the user and from an agent. The chat message holds what is new: answer that. When it names a file with the earlier messages, open the file only if those messages are not in your context. A notes file marks what is new with NEW. If a message has an "Images:" line, open those files: they are attached to that message.
 1. Read the selected text in its place: \`git show <commit>:<path>\` prints the version the note was written on. Then find that code in the working tree and read the function, its callers and its tests, not only the selected lines.
 2. Decide the verdict: \`answered\` (a question, answered), \`confirmed\` (the claim holds, or the request is right and done), \`refuted\` (the claim does not hold, or the request should not be done — and why), \`unclear\` (you cannot tell: say what you would need to know).
 3. Back it with a fact that can be opened: a code snippet, a \`file:line\` reference, the output of a test you ran, the rule that applies, or a screenshot of the design mockup.
@@ -41,7 +44,7 @@ A note can be more than one of these: answer the question and make the change.
 
 ## Answer
 
-One file per note, at the path the notes file gives: \`verdict:\` on the first line, \`fixed: yes\` or \`fixed: no\` on the second, a blank line, then the answer in markdown. \`fixed: yes\` only when you changed code for this very note: a question you only answered is \`fixed: no\`, even if another note changed the same code.
+One file per note, at the path the message or the notes file gives: \`verdict:\` on the first line, \`fixed: yes\` or \`fixed: no\` on the second, a blank line, then the answer in markdown. \`fixed: yes\` only when you changed code for this very note: a question you only answered is \`fixed: no\`, even if another note changed the same code.
 
 One answer file per thread: it answers every NEW message of that thread together.
 
