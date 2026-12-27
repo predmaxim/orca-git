@@ -2489,7 +2489,7 @@ mountPanelKeys({
     details: area('details', () => detailsPane.querySelector<HTMLElement>('.cl-head'))
   },
   isOpen: (id) => !activeSections().collapsed[id],
-  // The header's own click: it keeps the last open section open and saves the layout.
+  // The header's own click: it saves the layout too.
   toggle: (id) => column.section(id).header.click(),
   menu: areaMenu,
   notice: showNotice,

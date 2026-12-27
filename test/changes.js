@@ -261,6 +261,22 @@ async function run() {
   mount()
   await until(() => $('.sec-body.changes')?.textContent.includes('No uncommitted changes.'), 'the empty section is open')
   expect(Math.abs($('.col-section[data-section="details"]').getBoundingClientRect().bottom - 900) < 2, 'with nothing but empty Changes open the last section ends at ' + $('.col-section[data-section="details"]').getBoundingClientRect().bottom)
+  // Every section folds, the last open one too: the headers then stand together at the top, also in a fresh frame. One opened
+  // pushes the folded ones under it to the bottom.
+  const sec = (id) => $(`.col-section[data-section="${id}"]`)
+  const foldedAll = () => $$('.col-section').every((s) => s.classList.contains('collapsed'))
+  const packed = () => $$('.col-section').every((s, i, all) => !i || Math.abs(s.getBoundingClientRect().top - all[i - 1].getBoundingClientRect().bottom) < 2)
+  sec('changes').querySelector('.sec-toggle').click()
+  expect(foldedAll() && packed() && sec('details').getBoundingClientRect().bottom < 300, 'all sections are folded at the top: ' + sec('details').getBoundingClientRect().bottom)
+  mount()
+  await until(() => sec('details'), 'a fresh frame')
+  await pause(100)
+  expect(foldedAll(), 'and stay folded')
+  for (const id of ['branches', 'files']) {
+    sec(id).querySelector('.sec-toggle').click()
+    expect(Math.abs(sec('details').getBoundingClientRect().bottom - 900) < 2 && packed(), `with ${id} open the folded ones under it stand at the bottom`)
+    sec(id).querySelector('.sec-toggle').click()
+  }
   // The sections' digits go down the column.
   const press = (n) => panel.contentDocument.body.dispatchEvent(new KeyboardEvent('keydown', { key: String(n), code: 'Digit' + n, bubbles: true, cancelable: true }))
   for (const [i, id] of ['branches', 'changes', 'commits', 'files', 'details'].entries()) {

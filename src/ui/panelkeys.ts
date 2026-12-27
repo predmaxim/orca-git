@@ -29,7 +29,7 @@ export interface EntityTarget {
 export interface PanelKeysHost {
   areas: Record<SectionId, PanelArea>
   isOpen(id: SectionId): boolean
-  /** As a click on the header: the last open area stays open. */
+  /** As a click on the header. */
   toggle(id: SectionId): void
   run: Partial<Record<KeyId, () => void>>
   /** The menu of the commits or branch under the cursor; null when there is none, or why the area cannot act now. */

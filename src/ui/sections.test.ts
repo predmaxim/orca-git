@@ -16,9 +16,9 @@ test('normalizeSections fills defaults for missing or broken prefs', () => {
   assert.deepEqual(kept.weights, { branches: 0.5, changes: 3, commits: 2, files: 1.5, details: 1 })
 })
 
-test('normalizeSections keeps one section open when everything was collapsed', () => {
+test('normalizeSections keeps every section folded when the user left them so', () => {
   const all = { branches: true, changes: true, commits: true, files: true, details: true }
-  assert.deepEqual(normalizeSections({ collapsed: all }).collapsed, { ...all, commits: false })
+  assert.deepEqual(normalizeSections({ collapsed: all }).collapsed, all)
 })
 
 test('resizePair moves weight between neighbours and respects the minimum', () => {

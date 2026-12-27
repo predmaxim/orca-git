@@ -31,7 +31,6 @@ export function normalizeSections(stored: unknown): SectionPrefs {
     collapsed: Object.fromEntries(IDS.map((id) => [id, collapsed[id] === true])) as Record<SectionId, boolean>,
     weights: Object.fromEntries(IDS.map((id) => [id, isWeight(weights[id]) ? weights[id] : WEIGHTS[id]])) as Record<SectionId, number>
   }
-  if (IDS.every((id) => prefs.collapsed[id])) prefs.collapsed.commits = false
   return prefs
 }
 
@@ -108,8 +107,6 @@ export function createColumn(ids: SectionId[], prefs: SectionPrefs, onChange: ()
     header.addEventListener('click', (event) => {
       const button = (event.target as Element).closest('button')
       if (button && button !== toggle) return
-      // The last open section stays open, as on load: the column is never empty.
-      if (!prefs.collapsed[id] && ids.every((other) => other === id || prefs.collapsed[other])) return
       prefs.collapsed[id] = !prefs.collapsed[id]
       layout()
       onChange()

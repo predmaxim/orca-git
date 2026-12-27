@@ -28,7 +28,8 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
 ## Features
 
 - **Sections**: Branches, Changes, Commits, Files and Details stack in a column, like the WebStorm Git tool window. Click
-  a header to collapse a section to one line with its summary (number of selected commits or files);
+  a header to collapse a section to one line with its summary (number of selected commits or files); all of them
+  can be collapsed, and the collapsed ones under an open section stand at the bottom of the column;
   drag the edge between open sections to resize them (a line shows under the pointer). The layout is
   remembered.
 - **Changes**: the files changed since the last commit, one row each: a checkbox, the status letter (`?` for a new file), the name
