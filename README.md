@@ -19,7 +19,12 @@ trust every repository with `safe.directory=*`; the panel icon; a locate button)
 
 An [Orca](https://www.onorca.dev) plugin that adds a WebStorm-style **Git** view to Orca: a branch tree, a
 colored commit graph, the files changed by a whole multi-commit selection, a syntax-highlighted diff in an
-editor tab, and a right-click menu to rewrite history. The interface follows Orca's language (English and Russian).
+editor tab, review notes that go to an agent and come back answered, a form to commit the uncommitted files, and a
+right-click menu to rewrite history. The interface follows Orca's language (English and Russian).
+
+![Review of a branch: its files with their notes in the sidebar, a note with the agent's answer in the Diff tab](images/review-dark.png)
+
+![Changes section: ticked files, a commit title and description, and a note on the working copy](images/changes-dark.png)
 
 ![Diff tab: a side-by-side diff of a TypeScript file with syntax highlighting](images/diff-dark.png)
 

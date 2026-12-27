@@ -42,7 +42,7 @@ Mechanism: the title is a frame event like `editor.viewState`. The newest-wins l
 Linux (Wayland), dev build with a hidden window, driven over CDP with a demo plugin that shows one line of a file per page:
 
 - next page, `null`, blank title, 500 titles in a row (the last one shows), a title with a line break, U+202E and U+200B, a title cut inside an emoji, a number (throws)
-- another tab in front and back, Source, Changes, hover card, Rename, plugin off and on, close and open again, the same file in two panes
+- another tab in front and back, Source, Changes (straight from the editor too), hover card, Rename, plugin off and on, close and open again, a tab closed while a title waits, a title of joiners only, the same file in two panes
 
 The drag preview, macOS, Windows and SSH were not tested.
 
