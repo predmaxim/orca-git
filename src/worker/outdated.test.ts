@@ -117,7 +117,7 @@ test('the notes file tells the agent which notes are outdated', async () => {
   const paths = reviewPaths('/repo', 'bbbbbbbbbbbb')
   const rev = 'c'.repeat(40)
   const notes = [note('aaaaaaaaaaa1', 'new', 'b'.repeat(40), rev, 3, 4), note('aaaaaaaaaaa2', 'new', 'b'.repeat(40), rev, 5, 6)]
-  const file = notesFile(notes, paths, [], new Set(['aaaaaaaaaaa1']))
+  const file = notesFile(notes, paths, new Set(['aaaaaaaaaaa1']))
   const line = `Outdated: the code at these lines changed after ${rev}; compare with the current file before acting.`
   assert.match(file, new RegExp(`## Thread aaaaaaaaaaa1\nFile: a.txt\nLines: [^\n]*\n${line.replace(/[.;]/g, '\\$&')}\nSelected:`))
   assert.equal(file.split(line).length, 2)
@@ -128,7 +128,7 @@ test('the notes file names the review range and the commit that changed the line
   const paths = reviewPaths('/repo', 'bbbbbbbbbbbb')
   const [a, b, c] = ['a', 'b', 'c'].map((x) => x.repeat(40))
   const changed = { ...note('aaaaaaaaaaa1', 'new', 'd'.repeat(40), b, 3, 4), range: { from: a, to: b }, changedBy: c }
-  const file = notesFile([changed, { ...note('aaaaaaaaaaa2', 'new', 'd'.repeat(40), b, 5, 6), range: { from: 'x', to: b } }], paths, [], new Set([changed.id]))
+  const file = notesFile([changed, { ...note('aaaaaaaaaaa2', 'new', 'd'.repeat(40), b, 5, 6), range: { from: 'x', to: b } }], paths, new Set([changed.id]))
   assert.match(file, new RegExp(`\nLines: [^\n]*\nReviewed in: git diff ${a}\\.\\.${b} \\(git log --oneline ${a}\\.\\.${b}\\)\nOutdated: [^\n]*\nChanged by: ${c} \\(git show ${c} -- a\\.txt\\)\nSelected:`))
   assert.equal(file.split('Reviewed in:').length, 2)
   assert.equal(file.split('Changed by:').length, 2)

@@ -1,10 +1,10 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { assert, hostError, mountWorker, test } from 'orca/testing'
 import * as main from './main.ts'
-import { notesFile, parseAnswer, promptRefusal, readAnswers, removeReview, reviewPaths, reviewPrompt, writeReview } from './review.ts'
-import { REVIEW_GUIDE } from './reviewGuide.ts'
+import { chatMessage, guidePath, MAX_CHAT_TEXT, notesFile, parseAnswer, promptRefusal, readAnswers, removeReview, reviewPaths, reviewPrompt, writeReview } from './review.ts'
+import { reviewGuide } from './reviewGuide.ts'
 import { t } from '../shared/i18n.ts'
 import { lastAnswer, stateOf } from '../shared/notes.ts'
 import type { NoteMessage, NoteReply, ReviewNote } from '../shared/protocol.ts'
@@ -13,39 +13,82 @@ import { findExecutable } from './launch.ts'
 import { skillsKey } from './skills.ts'
 import { enableReview, reviewDraft, draft, fixture, host, refusingStorage } from './testkit.ts'
 
+const ANSWER = 'line 1 "verdict: answered | confirmed | refuted | unclear", line 2 "fixed: yes | no", a blank line, then a very short answer in markdown'
 const user: NoteMessage = { id: 'mmmmmmmmmmmm', author: 'user', body: 'why?', at: 1 }
 const sentUser: NoteMessage = { ...user, review: 'bbbbbbbbbbbb', sentAt: 1 }
 const note = (messages: NoteMessage[] = [user]): ReviewNote => {
   const { body, ...anchor } = draft()
   return { ...anchor, id: 'aaaaaaaaaaaa', createdAt: 1, messages }
 }
+const GUIDE = reviewGuide()
+/** Writes the folder of a send as `notes.send` does, with its notes file. */
+const write = (root: string, review: string, notes: ReviewNote[]) => writeReview(root, review, GUIDE, notesFile(notes, reviewPaths(root, review)))
+/** The folders of the sends of `root`; the guide beside them stays. */
+const reviewsIn = (root: string) => readdirSync(join(root, '.orca-git-log')).filter((name) => name.startsWith('review-'))
 const ONCE = 'Write each answer file once, when you are done with that note — after the fix, if you make one.'
 
 test('a review folder holds the notes, the guide and a place for answers', () => {
   const root = mkdtempSync(join(tmpdir(), 'git-log-review-'))
-  const made = writeReview(root, 'bbbbbbbbbbbb', [note()])
+  const made = write(root, 'bbbbbbbbbbbb', [note()])
   assert.equal(made.ok, true)
   const paths = reviewPaths(root, 'bbbbbbbbbbbb')
   assert.equal(paths.dir, join(root, '.orca-git-log', 'review-bbbbbbbbbbbb'))
   const text = readFileSync(paths.notes, 'utf8')
-  for (const part of ['## Thread aaaaaaaaaaaa', 'File: src/a.ts', 'Lines: 3-4, new side', `git show ${'c'.repeat(40)}:src/a.ts`, '    x\n    y', 'why?', join(paths.answers, '<thread id>.md'), ONCE]) assert.ok(text.includes(part), part)
-  assert.equal(readFileSync(paths.guide, 'utf8'), REVIEW_GUIDE)
-  assert.ok(REVIEW_GUIDE.includes(ONCE))
-  for (const part of ['Keep the answer very short, with no filler.', 'a screenshot of the design mockup']) assert.ok(REVIEW_GUIDE.includes(part), part)
-  assert.ok(!REVIEW_GUIDE.includes('confidence'))
-  for (const part of ['0. A note is a thread: it can hold earlier messages from the user and from an agent. Read the whole thread; answer the messages marked NEW.', 'One answer file per thread: it answers every NEW message of that thread together.']) assert.ok(REVIEW_GUIDE.includes(part), part)
-  // A note is a question, a request or a claim; the agent argues and does not excuse itself; the user's skills win.
-  for (const part of ['a **question**', 'a **request**', 'a **claim**', '`answered` (a question, answered)', '"I did not change this" is not an answer',
-    'say so plainly, give the fact that shows it, and say what you propose instead', 'A rule of this guide that contradicts a rule of 1 or 2 does not apply', 'Every other rule of this guide still applies together with theirs']) assert.ok(REVIEW_GUIDE.includes(part), part)
-  assert.ok(text.includes('verdict: answered | confirmed | refuted | unclear'))
-  assert.ok(text.includes('very short and with no filler') && !text.includes('confidence'))
+  for (const part of ['## Thread aaaaaaaaaaaa', 'File: src/a.ts', 'Lines: 3-4, new side', `git show ${'c'.repeat(40)}:src/a.ts`, '    x\n    y', 'why?', join(paths.answers, '<thread id>.md'), ANSWER,
+    'Answer the messages marked NEW. A line starting with "Images:" under a message lists the files attached to that message: open them.']) assert.ok(text.includes(part), part)
+  assert.equal(readFileSync(guidePath(root, GUIDE), 'utf8'), GUIDE)
   assert.equal(statSync(paths.answers).isDirectory(), true)
-  // How to show a picture so that the plugin attaches it, and that the user's images are to be opened.
-  for (const part of ['saved next to the answer file and shown as `![caption](file-name.png)` with the file\'s bare name', 'A line starting with "Images:" under a message lists the files attached to that message: open them.']) assert.ok(text.includes(part), part)
-  assert.ok(!text.includes('full path'))
-  for (const part of ['- the facts: a code snippet, a `file:line` reference, or a screenshot of the design mockup (save the image next to the answer file and show it as `![caption](file-name.png)`, with the file\'s bare name);',
-    'answer the messages marked NEW. If a message has an "Images:" line, open those files: they are attached to that message.', 'The user left notes on a diff. Your value is an honest check: do not agree to be agreeable, and do not defend the code.']) assert.ok(REVIEW_GUIDE.includes(part), part)
-  assert.ok(!REVIEW_GUIDE.includes('fresh') && !REVIEW_GUIDE.includes('full path') && !REVIEW_GUIDE.includes('independent reviewer'))
+})
+
+test('without notes the folder holds the answers only', () => {
+  const root = mkdtempSync(join(tmpdir(), 'git-log-review-'))
+  assert.equal(writeReview(root, 'bbbbbbbbbbbb', GUIDE, null).ok, true)
+  assert.deepEqual(readdirSync(reviewPaths(root, 'bbbbbbbbbbbb').dir), ['answers'])
+})
+
+test('the guide tells how to work through notes, with the review skills of the user first', () => {
+  for (const part of [ONCE, 'Keep the answer very short, with no filler.', 'a screenshot of the design mockup', 'The user left notes on a diff. Your value is an honest check: do not agree to be agreeable, and do not defend the code.',
+    // The earlier messages are read only when the agent does not have them.
+    'The chat message holds what is new: answer that. When it names a file with the earlier messages, open the file only if those messages are not in your context.',
+    'If a message has an "Images:" line, open those files: they are attached to that message.', 'One answer file per thread: it answers every NEW message of that thread together.',
+    '- the facts: a code snippet, a `file:line` reference, or a screenshot of the design mockup (save the image next to the answer file and show it as `![caption](file-name.png)`, with the file\'s bare name);',
+    // A note is a question, a request or a claim; the agent argues and does not excuse itself; the user's skills win.
+    'a **question**', 'a **request**', 'a **claim**', '`answered` (a question, answered)', '"I did not change this" is not an answer',
+    'say so plainly, give the fact that shows it, and say what you propose instead', 'A rule of this guide that contradicts a rule of 1 or 2 does not apply', 'Every other rule of this guide still applies together with theirs']) assert.ok(GUIDE.includes(part), part)
+  for (const part of ['confidence', 'fresh', 'full path', 'independent reviewer', 'Read the whole thread', 'undefined']) assert.ok(!GUIDE.includes(part), part)
+  assert.ok(GUIDE.includes('1. The review skills the user added. They come first. There are none now.\n2. '))
+  assert.ok(reviewGuide(['/s/a.md', '/s/b']).includes('1. The review skills the user added. They come first. Read them first, in this order (each is a file, or a folder with a SKILL.md):\n   - /s/a.md\n   - /s/b\n2. '))
+})
+
+test('the path of the guide changes with its text and not with the send', () => {
+  assert.match(guidePath('/r', GUIDE), /^\/r\/\.orca-git-log\/guide-[0-9a-f]{8}\.md$/)
+  assert.equal(guidePath('/r', reviewGuide([])), guidePath('/r', GUIDE))
+  assert.notEqual(guidePath('/r', reviewGuide(['/s/a.md'])), guidePath('/r', GUIDE))
+})
+
+test('a guide is left as it is when its text is right, and written again when it is not or a link stands in its place', () => {
+  const root = mkdtempSync(join(tmpdir(), 'git-log-review-'))
+  const path = guidePath(root, GUIDE)
+  write(root, 'bbbbbbbbbbbb', [note()])
+  const { ino } = statSync(path)
+  write(root, 'cccccccccccc', [note()])
+  assert.equal(statSync(path).ino, ino)
+  writeFileSync(path, 'edited')
+  write(root, 'dddddddddddd', [note()])
+  assert.equal(readFileSync(path, 'utf8'), GUIDE)
+  const outside = join(mkdtempSync(join(tmpdir(), 'git-log-outside-')), 'a.md')
+  writeFileSync(outside, 'mine')
+  rmSync(path)
+  symlinkSync(outside, path)
+  assert.equal(write(root, 'eeeeeeeeeeee', [note()]).ok, true)
+  assert.equal(readFileSync(outside, 'utf8'), 'mine')
+  assert.equal(lstatSync(path).isSymbolicLink(), false)
+  assert.equal(readFileSync(path, 'utf8'), GUIDE)
+  // A folder in its place cannot be replaced: the send is refused and leaves nothing of its own.
+  rmSync(path)
+  mkdirSync(join(path, 'x'), { recursive: true })
+  assert.equal(write(root, 'ffffffffffff', [note()]).ok, false)
+  assert.deepEqual(readdirSync(join(root, '.orca-git-log')).filter((name) => name.includes('ffffffffffff') || /\.md\./.test(name)), [])
 })
 
 test('the notes file tells the whole thread and marks what is new', () => {
@@ -57,7 +100,7 @@ test('the notes file tells the whole thread and marks what is new', () => {
   const paths = reviewPaths('/r', 'cccccccccccc')
   const text = notesFile([note(messages)], paths)
   for (const part of ['## Thread aaaaaaaaaaaa', 'Messages, oldest first:', '[1] user, 1970-01-01T00:00:00.001Z:\n    why?', '[2] agent (refuted, fixed: no), 1970-01-01T00:00:00.002Z, answers [1]:\n    no.', '[3] user, 1970-01-01T00:00:00.003Z — NEW, answer this:\n    still wrong',
-    join(paths.answers, '<thread id>.md'), 'A thread can hold earlier messages: read them all, answer the messages marked NEW, and do not repeat what was already answered.']) assert.ok(text.includes(part), part)
+    join(paths.answers, '<thread id>.md')]) assert.ok(text.includes(part), part)
   assert.equal(text.split('NEW, answer this').length - 1, 1)
   assert.ok(!text.includes('Comment:'))
 })
@@ -92,44 +135,66 @@ test('a link or a file in place of the folder is refused and nothing is written 
   const root = mkdtempSync(join(tmpdir(), 'git-log-review-'))
   const outside = mkdtempSync(join(tmpdir(), 'git-log-outside-'))
   symlinkSync(outside, join(root, '.orca-git-log'))
-  assert.equal(writeReview(root, 'bbbbbbbbbbbb', [note()]).ok, false)
+  assert.equal(write(root, 'bbbbbbbbbbbb', [note()]).ok, false)
   assert.deepEqual(readdirSync(outside), [])
   const other = mkdtempSync(join(tmpdir(), 'git-log-review-'))
   writeFileSync(join(other, '.orca-git-log'), '')
-  assert.equal(writeReview(other, 'bbbbbbbbbbbb', [note()]).ok, false)
+  assert.equal(write(other, 'bbbbbbbbbbbb', [note()]).ok, false)
 })
 
 /** What a shell would take for more than a word: a typed prompt holds none of them. */
 const SHELL = /['"$;&|<>()\\*?!#~{}[\]]/
 
-test('the prompt names three paths, has no backtick and no shell metacharacter, and fits', () => {
-  const paths = reviewPaths('/r'.repeat(100), 'bbbbbbbbbbbb')
-  for (const withSkills of [false, true]) {
-    const prompt = reviewPrompt(paths, withSkills)
-    for (const path of [paths.notes, paths.guide, paths.answers]) assert.ok(prompt.includes(path))
-    assert.equal(prompt.includes('`'), false)
-    assert.equal(prompt.includes('\n'), false)
-    assert.equal(SHELL.test(prompt), false)
-    assert.ok(prompt.length <= 4096)
-    assert.equal(promptRefusal(prompt), null)
-    assert.equal(promptRefusal(prompt, true), null)
-    // The three kinds of note, the fourth verdict, and whose rules win.
-    for (const part of ['Work through every note: answer a question, make a requested change or say why it should not be made, check a claim against the code and fix the code when it holds.',
-      'Answer each note as answered, confirmed, refuted or unclear, with your evidence.', '.claude/skills, .agents/skills, AGENTS.md, CLAUDE.md.',
-      `A rule of ${paths.guide} that contradicts them does not apply, the rest of ${paths.guide} applies with them.`]) assert.ok(prompt.includes(part), part)
-    assert.equal(prompt.includes(`The review skills listed at the top of ${paths.notes} come first, then the review skills and rules of this project - `), withSkills)
-    assert.equal(prompt.includes('The review skills and rules of this project come first - '), !withSkills)
-  }
+test('the prompt of a terminal names the notes and the guide on one line, has no backtick and no shell metacharacter, and fits', () => {
+  const root = '/r'.repeat(100)
+  const paths = reviewPaths(root, 'bbbbbbbbbbbb')
+  const guide = guidePath(root, GUIDE)
+  const prompt = reviewPrompt(paths, guide)
+  assert.equal(prompt, `Review notes from the user are in ${paths.notes}, answer the messages marked NEW. How to work through review notes: ${guide} - read it first, unless its full text is in your context. A summary of it does not count.`)
+  assert.equal(SHELL.test(prompt), false)
+  assert.equal(promptRefusal(prompt), null)
+  assert.equal(promptRefusal(prompt, true), null)
+})
+
+test('a chat gets the note itself: its place, its code, its text, where to answer and the guide', () => {
+  const paths = reviewPaths('/r', 'cccccccccccc')
+  const image = { id: 'aaaaaaaaaaaa.png', name: 'a.png', bytes: 1 }
+  const range = { from: 'd'.repeat(40), to: 'e'.repeat(40) }
+  const text = chatMessage([{ ...note([{ ...user, body: 'why `x`\nand "y"?', images: [image] }]), range }], paths, '/r/guide.md')
+  assert.equal(text, [
+    `Review note on src/a.ts:3-4 (new side, commit ${'c'.repeat(12)}):`,
+    `Reviewed in: git diff ${'d'.repeat(12)}..${'e'.repeat(12)} (git log --oneline ${'d'.repeat(12)}..${'e'.repeat(12)})`,
+    '> x', '> y', 'why `x`', 'and "y"?',
+    `Images: ${join('/r', '.orca-git-log', 'images', image.id)}`,
+    `Answer file: ${join(paths.answers, 'aaaaaaaaaaaa.md')}`,
+    '', `In each answer file: ${ANSWER}.`, 'How to work through review notes: /r/guide.md - read it first, unless its full text is in your context. A summary of it does not count.'
+  ].join('\n'))
+})
+
+test('a chat gets the new messages of a thread and only the place of the earlier ones', () => {
+  const paths = reviewPaths('/r', 'cccccccccccc')
+  const answer: NoteMessage = { id: 'nnnnnnnnnnnn', author: 'agent', body: 'because.', at: 2, review: 'bbbbbbbbbbbb', verdict: 'answered', fixed: false }
+  const thread = { ...note([sentUser, answer, { ...user, id: 'oooooooooooo', body: 'and now?' }]), range: { from: 'd'.repeat(40), to: 'e'.repeat(40) }, changedBy: 'f'.repeat(40) }
+  const text = chatMessage([thread, { ...note([{ ...user, body: 'rename\0 it' }]), id: 'bbbbbbbbbbbb' }], paths, '/r/guide.md', new Set([thread.id]))
+  assert.ok(text.startsWith('1. Review note on src/a.ts:3-4'))
+  assert.ok(text.includes('\n\n2. Review note on src/a.ts:3-4'))
+  assert.ok(text.includes('\nand now?\n') && !text.includes('why?') && !text.includes('because.') && !text.includes('Reviewed in:'))
+  assert.equal(text.split(`Earlier messages of this thread: "## Thread aaaaaaaaaaaa" in ${paths.notes} - open it only if they are not in your context.`).length, 2)
+  assert.equal(text.split('Earlier messages of this thread').length, 2)
+  assert.ok(text.includes(`\nOutdated: the code at these lines changed after ${'c'.repeat(12)}; compare with the current file before acting.\nChanged by: ${'f'.repeat(12)} (git show ${'f'.repeat(12)} -- src/a.ts)\n> x`))
+  // The form of the answer once; a process argument holds no NUL.
+  assert.equal(text.split(ANSWER).length, 2)
+  assert.ok(text.includes('\nrename it\n'))
 })
 
 test('a repository path with a control character or a backtick is refused, as is a prompt too long; a typed one also refuses shell metacharacters', () => {
   for (const root of ['/r/a`b', '/r/a\nb', '/r/a\tb', '/r/a\x7fb']) {
-    for (const typed of [false, true]) assert.equal(promptRefusal(reviewPrompt(reviewPaths(root, 'bbbbbbbbbbbb')), typed), t('reviewPathUnusable'), JSON.stringify(root))
+    for (const typed of [false, true]) assert.equal(promptRefusal(reviewPrompt(reviewPaths(root, 'bbbbbbbbbbbb'), guidePath(root, GUIDE)), typed), t('reviewPathUnusable'), JSON.stringify(root))
   }
-  assert.equal(promptRefusal(reviewPrompt(reviewPaths('/r', 'bbbbbbbbbbbb'))), null)
-  assert.equal(promptRefusal(reviewPrompt(reviewPaths('/r'.repeat(2100), 'bbbbbbbbbbbb'))), t('reviewPromptTooLong'))
+  assert.equal(promptRefusal(reviewPrompt(reviewPaths('/r', 'bbbbbbbbbbbb'), guidePath('/r', GUIDE))), null)
+  assert.equal(promptRefusal(reviewPrompt(reviewPaths('/r'.repeat(2100), 'bbbbbbbbbbbb'), guidePath('/r', GUIDE))), t('reviewPromptTooLong'))
   for (const c of `'"$;&|<>()\\*?!#~{}[]`) {
-    const prompt = reviewPrompt(reviewPaths(`/r/a${c}b`, 'bbbbbbbbbbbb'), true)
+    const prompt = reviewPrompt(reviewPaths(`/r/a${c}b`, 'bbbbbbbbbbbb'), guidePath('/r', GUIDE))
     assert.equal(promptRefusal(prompt), null, c)
     assert.equal(promptRefusal(prompt, true), t('reviewPathUnusable'), c)
   }
@@ -137,13 +202,13 @@ test('a repository path with a control character or a backtick is refused, as is
 
 test('removing a review leaves everything else', () => {
   const root = mkdtempSync(join(tmpdir(), 'git-log-review-'))
-  writeReview(root, 'bbbbbbbbbbbb', [note()])
-  writeReview(root, 'dddddddddddd', [note()])
+  write(root, 'bbbbbbbbbbbb', [note()])
+  write(root, 'dddddddddddd', [note()])
   removeReview(root, 'bbbbbbbbbbbb')
   assert.equal(existsSync(reviewPaths(root, 'bbbbbbbbbbbb').dir), false)
   assert.equal(existsSync(reviewPaths(root, 'dddddddddddd').notes), true)
   removeReview(root, '../x')
-  assert.deepEqual(readdirSync(join(root, '.orca-git-log')), ['review-dddddddddddd'])
+  assert.deepEqual(reviewsIn(root), ['review-dddddddddddd'])
 })
 
 test('removing a review does not go through a linked .orca-git-log', () => {
@@ -190,7 +255,7 @@ test('an answer may carry the markdown agents decorate it with', () => {
 test('an answer that is a link, too large or not a file is skipped', () => {
   const root = mkdtempSync(join(tmpdir(), 'git-log-review-'))
   const sent = note([sentUser])
-  writeReview(root, 'bbbbbbbbbbbb', [sent])
+  write(root, 'bbbbbbbbbbbb', [sent])
   const file = join(reviewPaths(root, 'bbbbbbbbbbbb').answers, `${sent.id}.md`)
   const outside = join(mkdtempSync(join(tmpdir(), 'git-log-outside-')), 'a.md')
   writeFileSync(outside, 'verdict: confirmed\n\nx')
@@ -214,7 +279,7 @@ test('an answer that is a link, too large or not a file is skipped', () => {
 
 test('a stored note id that is not 12 hex reads no answer', () => {
   const root = mkdtempSync(join(tmpdir(), 'git-log-review-'))
-  writeReview(root, 'bbbbbbbbbbbb', [note()])
+  write(root, 'bbbbbbbbbbbb', [note()])
   // Where answers/../x.md lands.
   writeFileSync(join(reviewPaths(root, 'bbbbbbbbbbbb').dir, 'x.md'), 'verdict: confirmed\n\nx')
   assert.equal(readAnswers(root, [{ ...note([sentUser]), id: '../x' }]).size, 0)
@@ -382,7 +447,7 @@ test('a launch that fails leaves the notes unsent and no folder', async () => {
   const [stored] = ((await worker.request('notes.list', { root })) as any).notes
   assert.equal(stored.messages[0].sentAt, undefined)
   assert.equal(stored.messages[0].review, undefined)
-  assert.deepEqual(readdirSync(join(root, '.orca-git-log')), [])
+  assert.deepEqual(reviewsIn(root), [])
 })
 
 test('a sent mark that cannot be saved starts no agent and leaves no folder', async () => {
@@ -396,7 +461,7 @@ test('a sent mark that cannot be saved starts no agent and leaves no folder', as
   assert.equal(sent.ok, false)
   assert.match(sent.reason, /262144/)
   assert.equal(h.callsOf('agent.launch').length, 0)
-  assert.deepEqual(readdirSync(join(root, '.orca-git-log')), [])
+  assert.deepEqual(reviewsIn(root), [])
   assert.equal(((await worker.request('notes.list', { root })) as any).notes[0].messages[0].sentAt, undefined)
 })
 
@@ -528,7 +593,7 @@ test('a message written while the send reads the skills goes into the notes file
   assert.deepEqual(stored.messages.map((m: NoteMessage) => m.review), [sent.review, sent.review])
 })
 
-test('the review skills go into the notes file and the prompt points at them', async () => {
+test('the review skills go into the guide the prompt names, and another list of them makes another guide', async () => {
   const root = fixture()
   writeFileSync(join(root, 'rules.md'), '# rules')
   const h = host(root, { 'agent.launch': { terminalId: 't-1' } })
@@ -540,23 +605,23 @@ test('the review skills go into the notes file and the prompt points at them', a
     const sent = (await worker.request('notes.send', { root, ids: [added.id], agent: 'claude' })) as any
     assert.equal(sent.ok, true)
     const calls = h.callsOf('agent.launch') as { prompt: string }[]
-    return { text: readFileSync(reviewPaths(root, sent.review).notes, 'utf8'), prompt: calls[calls.length - 1].prompt }
+    const { prompt } = calls[calls.length - 1]
+    const path = prompt.match(/\S+guide-[0-9a-f]{8}\.md/)![0]
+    return { path, guide: readFileSync(path, 'utf8'), prompt }
   }
   const first = await send()
-  assert.ok(first.text.includes('Review skills to use first, in this order (each is a file, or a folder with a SKILL.md):'))
-  assert.ok(first.text.split('\n').includes(`1. ${join(root, 'rules.md')}`))
-  // At the top: before the first note.
-  assert.ok(first.text.indexOf('Review skills to use first') < first.text.indexOf('## Thread '))
-  assert.ok(first.prompt.includes('The review skills listed at the top of'))
+  assert.equal(first.guide, reviewGuide([join(root, 'rules.md')]))
   assert.equal(first.prompt.includes('rules.md'), false)
+  // The same skills: the same path, which the agent has read.
+  assert.equal((await send()).path, first.path)
   rmSync(join(root, 'rules.md'))
-  const second = await send()
-  assert.equal(second.text.includes('Review skills'), false)
-  assert.ok(second.prompt.includes('The review skills and rules of this project come first'))
+  const other = await send()
+  assert.equal(other.guide, GUIDE)
+  assert.notEqual(other.path, first.path)
   assert.deepEqual(worker.refusals, [])
 })
 
-/** Sends one note of `root` whose storage holds `skills` as they are, as a frame could have stored them; the skill lines of notes.md. */
+/** Sends one note of `root` whose storage holds `skills` as they are, as a frame could have stored them; the skill lines of the guide. */
 async function sentSkills(root: string, skills: string[]): Promise<string[]> {
   const h = host(root, { 'agent.launch': { terminalId: 't-1' } }, { [skillsKey(root)]: { root, skills } })
   const worker = await mountWorker(main, { host: h })
@@ -564,23 +629,23 @@ async function sentSkills(root: string, skills: string[]): Promise<string[]> {
   const { note: added } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
   const sent = (await worker.request('notes.send', { root, ids: [added.id], agent: 'claude' })) as any
   assert.equal(sent.ok, true)
-  const text = readFileSync(reviewPaths(root, sent.review).notes, 'utf8')
-  return text.split('\n').filter((line: string) => /^\d+\. /.test(line))
+  const [name] = readdirSync(join(root, '.orca-git-log')).filter((file) => file.startsWith('guide-'))
+  return readFileSync(join(root, '.orca-git-log', name), 'utf8').split('\n').filter((line: string) => /^   - /.test(line))
 }
 
-test('a stored skill path with a control character never reaches the notes file', async () => {
+test('a stored skill path with a control character never reaches the guide', async () => {
   const root = fixture()
   writeFileSync(join(root, 'rules.md'), '# rules')
   // The file exists: only the control character keeps it out.
   writeFileSync(join(root, 'a\nb.md'), '# forged')
-  assert.deepEqual(await sentSkills(root, ['a\nb.md', '', 'rules.md']), [`1. ${join(root, 'rules.md')}`])
+  assert.deepEqual(await sentSkills(root, ['a\nb.md', '', 'rules.md']), [`   - ${join(root, 'rules.md')}`])
 })
 
 test('a skill stored twice under two names is listed once, the first time', async () => {
   const root = fixture()
   writeFileSync(join(root, 'rules.md'), '# rules')
   mkdirSync(join(root, 'docs'))
-  assert.deepEqual(await sentSkills(root, ['rules.md', './rules.md', 'docs/', 'docs']), [`1. ${join(root, 'rules.md')}`, `2. ${join(root, 'docs/')}`])
+  assert.deepEqual(await sentSkills(root, ['rules.md', './rules.md', 'docs/', 'docs']), [`   - ${join(root, 'rules.md')}`, `   - ${join(root, 'docs/')}`])
 })
 
 test('skills that cannot be read leave the send to go without them', async () => {
@@ -601,7 +666,7 @@ test('skills that cannot be read leave the send to go without them', async () =>
   const { note: added } = (await worker.request('notes.add', { root, draft: reviewDraft(root) })) as any
   const sent = (await worker.request('notes.send', { root, ids: [added.id], agent: 'claude' })) as any
   assert.equal(sent.ok, true)
-  assert.equal(readFileSync(reviewPaths(root, sent.review).notes, 'utf8').includes('Review skills'), false)
+  assert.equal(readFileSync(guidePath(root, GUIDE), 'utf8'), GUIDE)
   assert.ok(worker.logs.some((line) => line.includes('review skills not read') && line.includes('storage is gone')))
 })
 
@@ -695,7 +760,7 @@ test('a busy or closed agent means a new one', async () => {
     assert.equal(stored.messages[2].sentAt, undefined)
     assert.equal('agent' in stored.messages[2], false)
     assert.equal(h.callsOf('terminal.sendText').length, 0)
-    assert.deepEqual(readdirSync(join(root, '.orca-git-log')), [`review-${first.review}`])
+    assert.deepEqual(reviewsIn(root), [`review-${first.review}`])
     const again = (await worker.request('notes.send', { root, ids: [a.id], agent: 'codex' })) as any
     assert.deepEqual([again.ok, again.to], [true, 'new'])
     assert.equal((h.callsOf('agent.launch')[1] as any).agent, 'codex')
@@ -717,7 +782,7 @@ test('a terminal that refuses the text rolls the send back', async () => {
     const [stored] = ((await worker.request('notes.list', { root })) as any).notes
     assert.equal(stored.messages[2].sentAt, undefined)
     assert.equal('agent' in stored.messages[2], false)
-    assert.deepEqual(readdirSync(join(root, '.orca-git-log')), [`review-${first.review}`])
+    assert.deepEqual(reviewsIn(root), [`review-${first.review}`])
     assert.deepEqual(await worker.request('notes.agent', { root }), { agent: null })
     assert.equal(h.callsOf('agent.launch').length, 1)
   }
@@ -757,7 +822,7 @@ test('an agents.list that fails means the earlier agent is not free', async () =
   assert.deepEqual(await worker.request('notes.agent', { root }), { agent: null })
   assert.deepEqual(await worker.request('notes.send', { root, ids: [a.id] }), { ok: false, reason: t('reviewPickAgent') })
   assert.equal(h.callsOf('terminal.sendText').length, 0)
-  assert.deepEqual(readdirSync(join(root, '.orca-git-log')), [`review-${first.review}`])
+  assert.deepEqual(reviewsIn(root), [`review-${first.review}`])
 })
 
 test('a stored agent record that does not fit the repository or the listed agent is ignored', async () => {
@@ -792,7 +857,7 @@ test('a repository path a shell would read as more than a word is never typed in
     assert.deepEqual(await worker.request('notes.agent', { root }), { agent: null }, prefix)
     assert.deepEqual(await worker.request('notes.send', { root, ids: [a.id] }), { ok: false, reason: t('reviewPickAgent') }, prefix)
     assert.equal(h.callsOf('terminal.sendText').length, 0, prefix)
-    assert.deepEqual(readdirSync(join(root, '.orca-git-log')), [`review-${first.review}`], prefix)
+    assert.deepEqual(reviewsIn(root), [`review-${first.review}`], prefix)
     const again = (await worker.request('notes.send', { root, ids: [a.id], agent: 'codex' })) as any
     assert.deepEqual([again.ok, again.to], [true, 'new'], prefix)
     assert.equal(h.callsOf('agent.launch').length, 2, prefix)
@@ -882,11 +947,43 @@ test('notes sent to a chat go through the CLI, are marked with its kind and keep
     assert.deepEqual([sent.ok, sent.to], [true, 'session'])
     const send = args().find((call) => call[1] === 'send' && call[2] === '--id')!
     assert.deepEqual(send.slice(0, 4), ['agent', 'send', '--id', CHAT])
-    assert.ok(send[5].includes(reviewPaths(root, sent.review).notes))
+    // The note itself, whole, and no notes file for a thread without earlier messages. The log splits the arguments at line breaks.
+    assert.ok(send.includes(`Review note on three.txt:1-1 (new side, commit ${a.rev.slice(0, 12)}):`) && send.includes('> t') && send.includes('why?'), send.join('\n'))
+    assert.ok(send.includes(`Answer file: ${join(reviewPaths(root, sent.review).answers, `${a.id}.md`)}`))
+    assert.deepEqual(readdirSync(reviewPaths(root, sent.review).dir), ['answers'])
+    assert.equal(readFileSync(guidePath(root, GUIDE), 'utf8'), GUIDE)
     assert.equal(h.callsOf('terminal.sendText').length + h.callsOf('agent.launch').length, 0)
     const [stored] = ((await worker.request('notes.list', { root })) as any).notes
     assert.equal(stored.messages[0].agent, 'claude')
     assert.deepEqual(await worker.request('notes.agent', { root }), { agent: 'codex' })
+  })
+})
+
+test('a reply sent to a chat names the notes file with the earlier messages, and notes too long for a chat go as that file', async () => {
+  await withCli(cliAnswering({ list: chatList(), send: ACCEPTED }), async (args) => {
+    const root = fixture()
+    const worker = await mountWorker(main, { host: host(root) })
+    await enableReview(worker, root)
+    const target = { kind: 'chat' as const, id: CHAT }
+    const add = async (body: string) => ((await worker.request('notes.add', { root, draft: reviewDraft(root, { body }) })) as any).note.id as string
+    const send = async (ids: string[]) => {
+      const sent = (await worker.request('notes.send', { root, ids, target })) as any
+      assert.equal(sent.ok, true, sent.reason)
+      return { paths: reviewPaths(root, sent.review), review: sent.review, call: args().filter((call) => call[1] === 'send' && call[2] === '--id').pop()! }
+    }
+    const id = await add('why?')
+    const first = await send([id])
+    answerFile(root, first.review, id, 'verdict: answered\nfixed: no\n\nbecause')
+    await worker.request('notes.list', { root })
+    await worker.request('notes.reply', { root, id, body: 'and now?', images: [] })
+    const reply = await send([id])
+    assert.ok(reply.call.includes('and now?') && !reply.call.includes('why?'), reply.call.join('\n'))
+    assert.ok(reply.call.includes(`Earlier messages of this thread: "## Thread ${id}" in ${reply.paths.notes} - open it only if they are not in your context.`))
+    assert.ok(readFileSync(reply.paths.notes, 'utf8').includes('    because'))
+    const long = [await add('a'.repeat(4000)), await add('b'.repeat(4000)), await add('c'.repeat(4000)), await add('d'.repeat(4000))]
+    const file = await send(long)
+    assert.equal(file.call[5], reviewPrompt(file.paths, guidePath(root, GUIDE)))
+    assert.ok(readFileSync(file.paths.notes, 'utf8').length > MAX_CHAT_TEXT)
   })
 })
 

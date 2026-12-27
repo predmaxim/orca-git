@@ -22,7 +22,8 @@ import { readRangeDiff, readSelectionFiles } from './selection.ts'
 import { findNoteCommit } from './noteCommit.ts'
 import { changedBy, isAncestor, outdatedAtHead, placeNotes, reviewThreads, reviewAnchor, legacyOwner, setPlaceLog, type Hunk } from './notePlace.ts'
 import { addNote, agentKey, checkDraft, includeNote, deleteNotes, diffKey, editMessage, fitList, listNotes, markSent, markUnsent, pendingRoots, removeMessage, replyNote, resendNote, resolveNote, setAnswers, setNotesLog } from './notes.ts'
-import { promptRefusal, readAnswers, removeReview, reviewPaths, reviewPrompt, writeReview } from './review.ts'
+import { chatMessage, guidePath, MAX_CHAT_TEXT, notesFile, promptRefusal, readAnswers, removeReview, reviewPaths, reviewPrompt, writeReview } from './review.ts'
+import { reviewGuide } from './reviewGuide.ts'
 import { browseSkills, checkSkills, listSkills, saveSkills, skillPathAbs, skillsForReview } from './skills.ts'
 import { createPatch } from './patch.ts'
 import { checkPush, runPush } from './push.ts'
@@ -1060,8 +1061,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   }
 
-  /** Whether the prompt of `key` may be typed into a terminal: the review id (12 hex) and the skills add no character the check refuses, so any id stands in. */
-  const typable = (key: string): boolean => promptRefusal(reviewPrompt(reviewPaths(key, '000000000000')), true) === null
+  /** Whether the prompt of `key` may be typed into a terminal: the review id and the guide's name (hex) add no character the check refuses, so any stand in. */
+  const typable = (key: string): boolean => promptRefusal(reviewPrompt(reviewPaths(key, '000000000000'), guidePath(key, '')), true) === null
 
   handle('notes.agent', async ({ root }) => {
     const key = (await gitFor(root)).root
@@ -1167,14 +1168,17 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
     if (!notes.length) return { ok: false, reason: t('reviewNothing') }
     const review = randomBytes(6).toString('hex')
-    const made = writeReview(key, review, notes, skills, outdated)
+    const paths = reviewPaths(key, review)
+    const guide = reviewGuide(skills)
+    const line = reviewPrompt(paths, guidePath(key, guide))
+    // Of the repository only its path is in the line, and a chat message holds the same path: one check for both.
+    const refusal = promptRefusal(line, same !== null || session?.kind === 'terminal')
+    if (refusal) return { ok: false, reason: refusal }
+    const message = session?.kind === 'chat' ? chatMessage(notes, paths, guidePath(key, guide), outdated) : line
+    const prompt = message.length > MAX_CHAT_TEXT ? line : message
+    // Beside the answers an agent opens every file it finds: the notes file is there only when the prompt names it.
+    const made = writeReview(key, review, guide, prompt.includes(paths.notes) ? notesFile(notes, paths, outdated) : null)
     if (!made.ok) return { ok: false, reason: made.reason }
-    const prompt = reviewPrompt(made.paths, skills.length > 0)
-    const refusal = promptRefusal(prompt, same !== null || session?.kind === 'terminal')
-    if (refusal) {
-      removeReview(key, review)
-      return { ok: false, reason: refusal }
-    }
     // The messages the notes file marks NEW, with their text: one written or edited since stays unsent.
     const sent = new Map(notes.map((n) => [n.id, unsentOf(n)]))
     // Marked before the launch: a mark that failed after it would leave a running agent and unsent notes, which a second send would give to another agent.
