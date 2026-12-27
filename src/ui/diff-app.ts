@@ -63,6 +63,8 @@ let root: string | null = null
 let view: ReturnType<typeof mountDiff> | null = null
 /** The opening `view` shows. */
 let shownOpen: string | null = null
+/** The files of an opening against the working copy: read again, they may be others. */
+let shownFiles: string | null = null
 /** The worker has a newer opening than `view`, which holds a note the user is writing: it shows once the editor closes. */
 let waiting = false
 let token = 0
@@ -82,8 +84,11 @@ async function show(): Promise<void> {
   if (view && state && state.open === shownOpen) {
     if (waiting) view.notes?.hold(t('diffOpenWaits'), false)
     waiting = false
-    return
+    // The working copy has no commit to hold it still: another list of files is drawn anew, the same one reads its file again.
+    if (!state.working) return
+    if (JSON.stringify(state.files) === shownFiles) return void view.reload()
   }
+  const before = view && state?.working && state.open === shownOpen ? view.place() : undefined
   // What the user typed is not dropped for another opening (a click in Files or on a note of another commit): the view stays and says why.
   // Waiting first: hold() may step the view to the editor's file, and that step must not reach the worker.
   waiting = view !== null
@@ -101,7 +106,7 @@ async function show(): Promise<void> {
     // Orca makes the tab anew each time it is shown again: the same opening and file open where the frame before left them.
     const place = `git-log.scroll.${state.root}`
     const left = readJson<{ open?: string; index?: number; whole?: boolean; top?: number }>(place)
-    const scroll = !reveal && left?.open === state.open && left.index === state.index && left.whole === wholeFile && typeof left.top === 'number' ? left.top : undefined
+    const scroll = before ? (before.path === state.files[state.index]?.path ? before.top : undefined) : !reveal && left?.open === state.open && left.index === state.index && left.whole === wholeFile && typeof left.top === 'number' ? left.top : undefined
     view = mountDiff(app, {
       root: state.root,
       review: state.review, branch: state.branch, head: state.head, view: state.view, historical: state.historical, source: state.reveal, list: state.list, reason: state.reason,
@@ -123,7 +128,7 @@ async function show(): Promise<void> {
       },
       // The worker keeps the index (a recreated tab opens on this file) and tells the sidebar; not while a newer opening waits, whose files the worker holds.
       onIndex: (index) => {
-        if (!waiting) void api.diffIndex(state.root, index, state.open).catch(() => undefined)
+        if (!waiting) void api.diffIndex(state.root, index, state.open, state.working && state.files[index]?.path).catch(() => undefined)
       },
       onEditorClosed: () => {
         if (waiting) void show()
@@ -139,6 +144,7 @@ async function show(): Promise<void> {
       }
     })
     shownOpen = state.open
+    shownFiles = state.working ? JSON.stringify(state.files) : null
     if (reveal) localStorage.setItem(revealed, state.open)
   }
 }
@@ -159,6 +165,15 @@ async function start(): Promise<void> {
 orca.plugin.on('diff.show', (payload: { root: string }) => {
   if (root && payload.root === root) void show()
 })
+
+// Only an opening against the working copy can have become another one.
+const rereadWorking = () => shownFiles !== null && void show()
+orca.plugin.on('changes.changed', (payload: { root: string }) => {
+  if (root && payload.root === root) rereadWorking()
+})
+// An agent may have stopped while no worker ran: the one that starts then has nobody to tell.
+orca.plugin.on('worker.started', rereadWorking)
+addEventListener('focus', rereadWorking)
 
 orca.plugin.on('notes.changed', (payload: { root: string }) => {
   if (root && payload.root === root) void view?.notes?.load()

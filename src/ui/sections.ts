@@ -2,7 +2,7 @@
 import { t, type MessageKey } from '../shared/i18n.ts'
 import { h, icon } from './dom.ts'
 
-export type SectionId = 'branches' | 'commits' | 'files' | 'details'
+export type SectionId = 'branches' | 'changes' | 'commits' | 'files' | 'details'
 
 export interface SectionPrefs {
   collapsed: Record<SectionId, boolean>
@@ -10,10 +10,11 @@ export interface SectionPrefs {
   weights: Record<SectionId, number>
 }
 
-const IDS: SectionId[] = ['branches', 'commits', 'files', 'details']
-const WEIGHTS: Record<SectionId, number> = { branches: 1, commits: 2, files: 1.5, details: 1 }
+const IDS: SectionId[] = ['branches', 'changes', 'commits', 'files', 'details']
+const WEIGHTS: Record<SectionId, number> = { branches: 1, changes: 3, commits: 2, files: 1.5, details: 1 }
 const TITLES: Record<SectionId, MessageKey> = {
   branches: 'sectionBranches',
+  changes: 'sectionChanges',
   commits: 'sectionCommits',
   files: 'sectionFiles',
   details: 'sectionDetails'
@@ -67,6 +68,8 @@ export interface Section {
   /** The chevron and title button that folds the section. */
   toggle: HTMLButtonElement
   setSummary(text: string): void
+  /** `on`: open, the section is only as tall as what it holds, and leaves the rest to the others. */
+  setSlim(on: boolean): void
 }
 
 /** Builds the sections `ids` from top to bottom; `onChange` runs after a collapse or a resize, to save `prefs`. */
@@ -74,9 +77,13 @@ export function createColumn(ids: SectionId[], prefs: SectionPrefs, onChange: ()
   const element = h('div', { class: 'column' })
   const parts = new Map<SectionId, Section & { splitter: HTMLElement | null }>()
 
-  /** The nearest open section above `index`: the splitter above an open section resizes against it. */
+  const slim = new Set<SectionId>()
+  /** Open with a share of the height. */
+  const sized = (id: SectionId) => !prefs.collapsed[id] && !slim.has(id)
+
+  /** The nearest sized section above `index`: the splitter above a sized section resizes against it. */
   const openAbove = (index: number): SectionId | undefined => {
-    for (let i = index - 1; i >= 0; i--) if (!prefs.collapsed[ids[i]]) return ids[i]
+    for (let i = index - 1; i >= 0; i--) if (sized(ids[i])) return ids[i]
     return undefined
   }
 
@@ -85,10 +92,11 @@ export function createColumn(ids: SectionId[], prefs: SectionPrefs, onChange: ()
       const part = parts.get(id)!
       const open = !prefs.collapsed[id]
       part.root.classList.toggle('collapsed', !open)
-      part.root.style.flexGrow = open ? String(prefs.weights[id]) : ''
+      part.root.classList.toggle('slim', slim.has(id))
+      part.root.style.flexGrow = sized(id) ? String(prefs.weights[id]) : ''
       part.toggle.setAttribute('aria-expanded', String(open))
       part.toggle.firstElementChild!.replaceWith(icon(open ? 'chevronDown' : 'chevronRight'))
-      if (part.splitter) part.splitter.hidden = !open || !openAbove(index)
+      if (part.splitter) part.splitter.hidden = !sized(id) || !openAbove(index)
     })
   }
 
@@ -109,11 +117,11 @@ export function createColumn(ids: SectionId[], prefs: SectionPrefs, onChange: ()
     const splitter = index ? h('div', { class: 'col-splitter' }) : null
     splitter?.addEventListener('pointerdown', (event) => {
       const above = openAbove(index)
-      if (!above || prefs.collapsed[id] || event.button !== 0) return
+      if (!above || !sized(id) || event.button !== 0) return
       event.preventDefault()
       // The frame gets no mouseup for a release outside it; captured, the splitter gets every move and the release.
       splitter.setPointerCapture(event.pointerId)
-      const open = ids.filter((other) => !prefs.collapsed[other])
+      const open = ids.filter(sized)
       const px = open.reduce((sum, other) => sum + parts.get(other)!.root.getBoundingClientRect().height, 0)
       const weight = open.reduce((sum, other) => sum + prefs.weights[other], 0)
       const start = prefs.weights
@@ -132,7 +140,14 @@ export function createColumn(ids: SectionId[], prefs: SectionPrefs, onChange: ()
     })
     const root = h('section', { class: 'col-section', dataset: { section: id } }, header, body)
     element.append(...(splitter ? [splitter, root] : [root]))
-    parts.set(id, { root, toggle, splitter, header, body, setSummary: (text) => (summary.textContent = text) })
+    parts.set(id, { root, toggle, splitter, header, body, setSummary: (text) => (summary.textContent = text),
+      setSlim(on) {
+        if (on === slim.has(id)) return
+        if (on) slim.add(id)
+        else slim.delete(id)
+        layout()
+      }
+    })
   })
 
   layout()

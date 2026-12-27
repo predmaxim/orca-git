@@ -85,7 +85,27 @@ export interface FileChange {
   oldPath?: string
 }
 
-/** A file changed by a commit selection, between two revisions (`from` null: the empty tree). */
+/** A file changed since HEAD and not committed. `status`: its whole change, `?` for a file git does not track. */
+export interface ChangedFile extends FileChange {
+  /** What of the change is in the index; a conflict has no side to put in. */
+  staged: 'all' | 'part' | 'none' | 'conflict'
+  /** What the index holds for it, to tell one content from another; absent when nothing of the change is in the index. */
+  index?: string
+}
+
+/** The uncommitted files, conflicts first, new ones last. The counts are of all of them, `files` holds at most 2,000. */
+export interface ChangesResult {
+  head: string | null
+  files: ChangedFile[]
+  total: number
+  /** Files with something in the index. */
+  staged: number
+  conflicts: number
+  /** Names HEAD and the index: a commit goes through only while they are the ones the list was read from. */
+  stamp: string
+}
+
+/** A file changed by a commit selection, between two revisions (`from` null: the empty tree). `to` may be `WORKTREE`: then `from` null is a file git does not track. */
 export interface SelectionFile extends FileChange {
   from: string | null
   to: string
@@ -427,6 +447,8 @@ export interface DiffTabState {
   open: string
   /** The id of the note the tab scrolls to once it shows the file; every `diff.state` gives it until `diff.index` or another opening. */
   reveal?: string
+  /** The files are the uncommitted ones, against the working copy: read again, they may be others. */
+  working?: true
   /** The review view the files are of, with how many commits it holds; absent for the whole branch. */
   view?: ViewRange & { count: number }
 }
@@ -464,6 +486,13 @@ declare module 'orca' {
     /** Remote branches holding commits that rebasing the current branch onto `name` would rewrite. */
     /** `name`: the full ref, as for `rebaseOnto`. */
     'branch.check': { input: { root: string; name: string }; output: { pushed: string[] } }
+    'changes.list': { input: { root: string }; output: ChangesResult }
+    /** Puts all changes of the files into the index, or takes them out; `paths` null: every file without a conflict. Answers the list after it. */
+    'changes.stage': { input: { root: string; paths: string[] | null; on: boolean }; output: { ok: boolean; message: string; changes?: ChangesResult } }
+    /** Commits the index while `stamp` is still its list's; `moved`: it is not, and nothing was committed. */
+    'changes.commit': { input: { root: string; message: string; stamp: string; id?: string }; output: ActionResult & { moved?: true } }
+    /** Opens the Diff tab on the uncommitted file `path`, with the others of the list one arrow away. */
+    'changes.open': { input: { root: string; path: string }; output: { ok: boolean; reason?: string } }
     'repo.fetch': { input: { root: string; id?: string }; output: ActionResult }
     'push.check': { input: { root: string }; output: { ok: true; plan: PushPlan } | { ok: false; reason: string } }
     'push.run': { input: { root: string; push: PushRequest; id?: string }; output: PushResult }
@@ -474,8 +503,8 @@ declare module 'orca' {
     /** Brings forward the Diff tab `diff.open` showed for `root`, without reloading it; `ok: false` if none was shown. */
     'diff.focus': { input: { root: string }; output: { ok: boolean; reason?: string } }
     'diff.state': { input: { root: string }; output: DiffTabState | null }
-    /** The Diff tab stepped to another file of its state. */
-    'diff.index': { input: { root: string; index: number; open?: string }; output: { ok: boolean } }
+    /** The Diff tab stepped to another file of its state. `path`: that file's, for a list of uncommitted files that has changed meanwhile. */
+    'diff.index': { input: { root: string; index: number; open?: string; path?: string }; output: { ok: boolean } }
     'notes.review': { input: { root: string; branch: string; head: string; view?: ReviewView }; output: { notes: ReviewNote[]; legacy: ReviewNote[]; warning?: string } }
     'notes.include': { input: { root: string; id: string; branch: string; head: string }; output: NoteResult }
     /** `version`: the commit the draft was typed on; a view older than it does not show the draft. */
@@ -529,7 +558,11 @@ declare module 'orca' {
     /** The Diff tab of `root` has a new state to show. */
     'diff.show': { root: string }
     /** The file the Diff tab of `root` now shows, for the sidebar to highlight. */
-    'diff.current': { root: string; path: string }
+    'diff.current': { root: string; path: string; working?: true }
+    /** A commit of the Changes section went through, with this message: a form that still holds it is done with it. */
+    'changes.committed': { root: string; message: string }
+    /** The uncommitted files of `root` may be others now. */
+    'changes.changed': { root: string }
     /** The notes of `root` changed. */
     'notes.changed': { root: string }
     'drafts.changed': { root: string }

@@ -1,7 +1,9 @@
+import { lstatSync, readlinkSync } from 'node:fs'
+import { join } from 'node:path'
 import type { FileDiff, SelectionFile } from '../shared/protocol.ts'
 import { oldestFirst } from './actions.ts'
 import { parseUnifiedDiff } from './diff.ts'
-import type { Git } from './git.ts'
+import { stdoutOf, type Git } from './git.ts'
 import { t } from '../shared/i18n.ts'
 import { parseRaw, RAW_ENTRY, type RawChange } from './log.ts'
 
@@ -9,7 +11,7 @@ const HASH = /^[0-9a-f]{40}$/
 const EMPTY_TREE = { sha1: '4b825dc642cb6eb9a060e54bf8d69288fbee4904', sha256: '6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321' }
 const literal = (path: string) => `:(literal)${path}`
 
-async function emptyTree(git: Git): Promise<string> {
+export async function emptyTree(git: Git): Promise<string> {
   const format = (await git.out(['rev-parse', '--show-object-format'])).trim()
   return format === 'sha256' ? EMPTY_TREE.sha256 : EMPTY_TREE.sha1
 }
@@ -81,6 +83,26 @@ export async function readSelectionFiles(git: Git, hashes: string[]): Promise<Se
   const position = new Map(order.map((hash, i) => [hash, i]))
   // A path can come twice (deleted, then added again): the older change first.
   return [...result, ...[...found.values()].flat()].sort((a, b) => a.path.localeCompare(b.path) || position.get(a.to)! - position.get(b.to)!)
+}
+
+/**
+ * The diff of one file from commit `from` to the working copy. `from` null: a file git does not track, shown whole. The reads
+ * take no optional locks: `git diff` would write the index it has refreshed, which the watcher follows.
+ */
+export async function readWorktreeDiff(git: Git, from: string | null, path: string, oldPath?: string, wholeFile = false): Promise<FileDiff> {
+  if (from !== null && !HASH.test(String(from))) throw new Error(t('invalidCommit'))
+  if (!path || typeof path !== 'string') throw new Error(t('missingFilePath'))
+  // git would follow a link to a folder and compare what is in there.
+  if (from === null && lstatSync(join(git.root, path)).isSymbolicLink()) {
+    return { path, hunks: [{ oldStart: 0, newStart: 1, section: '', lines: [{ kind: '+', new: 1, text: readlinkSync(join(git.root, path)) }] }] }
+  }
+  const diff = ['--no-optional-locks', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--full-index', `-U${wholeFile ? 1_000_000 : 3}`]
+  const paths = [...(oldPath && oldPath !== path ? [literal(oldPath)] : []), literal(path)]
+  const args = from === null ? [...diff, '--no-index', '--', '/dev/null', `./${path}`] : [...diff, '-M', from, '--', ...paths]
+  const result = await git.run(args)
+  // --no-index ends with 1 when the two differ, which they do.
+  const stdout = from === null && result.code === 1 ? result.stdout : stdoutOf(args, result)
+  return { path, ...(oldPath ? { oldPath } : {}), ...parseUnifiedDiff(stdout) }
 }
 
 /** The diff of one file between two revisions; `from` null means the empty tree. */
