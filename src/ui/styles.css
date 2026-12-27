@@ -2450,7 +2450,8 @@ input[type='radio']:focus-visible {
 
 /* A hundred characters in the code's font, for the width of a character (the scroll bars' length). */
 .diff-lines .cx-probe {
-  position: absolute;
+  /* Not absolute: that would stretch the page past the window, and a jump to a note would scroll the header away. */
+  position: fixed;
   visibility: hidden;
   white-space: pre;
   pointer-events: none;

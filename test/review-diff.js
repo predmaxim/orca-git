@@ -212,6 +212,11 @@ async function run() {
   await frame()
   const first = box.querySelector('.d-row')
   expect(box.querySelector('.diff-revs').textContent.includes('Working copy'), 'the new half is the working copy')
+  // A jump down a long file scrolls the code alone: were the page taller than the window, the header would leave with it.
+  const codeBody = box.querySelector('.diff-body')
+  ;[...box.querySelectorAll('.d-row')].at(-1).scrollIntoView({ block: 'center' })
+  expect(codeBody.scrollTop > 0 && scrollY === 0, `the page scrolled by ${scrollY} px, the code by ${codeBody.scrollTop} px`)
+  codeBody.scrollTop = 0
   await working.reload()
   expect(box.querySelector('.d-row') === first, 'the same diff is not drawn again')
   fail = true
