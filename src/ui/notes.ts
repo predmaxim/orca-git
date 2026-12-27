@@ -12,7 +12,7 @@ import { mdDom } from './markdown.ts'
 import { closePopups, showMenu, showPopover, type MenuEntry } from './menu.ts'
 import { active, authorOf, anchor, continues, coveredRange, marksUnsent, notesText, pickSide, placedSide, showsVerdict, sideLines, unsent, whereOf } from './notemodel.ts'
 import { readDrafts, writeDraft, type ReviewDraft as Draft } from './reviewdrafts.ts'
-import { browseDir, skillSuggestions } from './skillmodel.ts'
+import { browseDir, skillName, skillSuggestions } from './skillmodel.ts'
 
 export interface NotesView {
   /** The header buttons: Notes (N) with the threads not resolved, Review skills, and Send to an agent (N) while a thread is unsent. */
@@ -1037,11 +1037,12 @@ export function mountNotes(options: {
       el.replaceChildren(
         head(skills.length),
         h('div', { class: 'notes-skills-hint' }, t('skillsHint')),
-        ...skills.map((path) =>
+        ...skills.map((path, i) =>
           h(
             'div',
             { class: 'notes-skill' },
-            h('span', { class: 'mono' }, path),
+            h('span', { class: 'notes-skill-order' }, String(i + 1)),
+            h('div', { class: 'notes-skill-text' }, h('b', null, skillName(path)), h('span', { class: 'mono' }, path)),
             h('button', { class: 'tool', title: t('skillRemove', { path }), 'aria-label': t('skillRemove', { path }), onclick: () => void remove(path) }, icon('close'))
           )
         ),
@@ -1292,8 +1293,8 @@ export function mountNotes(options: {
           whole ? null : h('span', null, firstLine(n.messages[0]?.body ?? ''))
         ),
         ...(whole ? [
-          h('div', { class: 'notes-thread' }, ...n.messages.map(m => h('div', null,
-            h('div', { class: 'notes-who' }, h('b', null, authorOf(m)), ...verdict(m)), h('div', { class: 'md' }, mdDom(m.body, openLink)), ...(m.images ?? []).map(i => thumbnail(root, i))))),
+          h('div', { class: 'notes-thread' }, ...n.messages.map(m => h('div', { class: `notes-msg ${m.author}` },
+            h('div', { class: 'notes-who' }, icon(m.author === 'agent' ? 'bot' : 'user'), h('b', null, authorOf(m)), ...verdict(m)), h('div', { class: 'md' }, mdDom(m.body, openLink)), ...(m.images ?? []).map(i => thumbnail(root, i))))),
           legacy.includes(n)
             ? h('button', { class: 'btn', onclick: () => void change(n.id, api.noteInclude(root, n.id, options.branch, options.head)) }, t('reviewInclude'))
             : stateOf(n) === 'unsent' ? h('button', { class: 'btn', onclick: (event: MouseEvent) => void openSend(n, event.currentTarget as HTMLButtonElement) }, t('reviewSendOne')) : null

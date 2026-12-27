@@ -211,7 +211,7 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   closed since the menu opened, a refusal, a terminal that became busy), and it leaves the same agent as it was. One send per repository runs at a time, and a note waits for one
   answer at a time: while its last send has no answer it shows "Sent, no answer yet" and is not sent again.
   A message may carry up to 5 images (PNG, JPEG, GIF or WebP, 5 MiB each). The worker keeps each as a file `.orca-git-log/images/<12 hex of its sha256>.<kind>` (the same bytes make one file; a file goes when no message uses it any more, and an upload never attached to a message goes a day later), an `Images:` line under the message lists their full paths (in `notes.md` the message's text is indented, so a line of text never passes for it), the guide tells the agent to open them, and an answer file that shows `![caption](file.png)` of a file right inside its `answers/` folder (the bare file name, as the guide tells the agent) brings that image into the agent's message.
-- **Review skills** of a repository: the button beside **Notes** (a book with a check) sets up to 10 skills the agent
+- **Review skills** of a repository: the button beside **Notes** (a flexed biceps) sets up to 10 skills the agent
   takes first, in their order, before the project's own rules and skills and the plugin's guide. A skill
   is an `.md` file or a skill folder, as a full path, `~/…` or from the repository root (a trailing `/`
   is dropped), and must exist when it is added; one gone from the disk since can stay or be removed.

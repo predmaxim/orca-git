@@ -12,3 +12,10 @@ export function skillSuggestions(value: string, listing: { dirs: string[]; files
   const like = (name: string) => name.toLowerCase().startsWith(typed)
   return [...listing.files.filter(like).map((name) => dir + name), ...listing.dirs.filter(like).map((name) => `${dir}${name}/`)]
 }
+
+/** What a skill is called in the list: its folder for a SKILL.md, else the file or folder itself. */
+export function skillName(path: string): string {
+  const parts = path.split(/[\\/]/).filter(Boolean)
+  const last = parts.pop() ?? path
+  return /^skill\.md$/i.test(last) ? parts.pop() ?? last : last
+}
