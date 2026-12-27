@@ -199,9 +199,13 @@ async function run() {
   await frame()
   const topRow = () => [...box.querySelectorAll('.d-row')].findIndex(row => row.getBoundingClientRect().bottom > pane.getBoundingClientRect().top + 1)
   const topBefore = topRow()
-  for (const size of ['15px', '18px', '13px']) {
+  for (const size of ['14px', '15px', '18px', '13px']) {
     zoomed.keepPlace(() => document.documentElement.style.setProperty('--editor-size', size))
-    await frame()
+    // Rows that come near the view are laid out over the next frames.
+    for (let i = 0; i < 6; i++) await frame()
+    // Row 2 was drawn before the scroll and is far out of view now.
+    const [far, line] = [box.querySelectorAll('.d-row')[2].getBoundingClientRect().height, parseFloat(getComputedStyle(box.querySelector('.diff-lines')).lineHeight)]
+    expect(far === line, `a row out of view is ${far}px tall at ${size}, a line ${line}px`)
     expect(getComputedStyle(box.querySelector('.diff-lines')).fontSize === size && topBefore > 200 && topRow() === topBefore, `zoom to ${size} moved the view from row ${topBefore} to ${topRow()}`)
   }
   document.documentElement.style.removeProperty('--editor-size')
