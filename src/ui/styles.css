@@ -3217,14 +3217,98 @@ button.d-note-head:hover {
   border-bottom: 1px solid var(--border);
 }
 
+/* A group of the list, open until folded: Orca's section label with a chevron before it and the count on the right. */
+.notes-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 8px 6px 2px;
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted-fg);
+  cursor: default;
+}
+
+.notes-group .icon {
+  width: 14px;
+  height: 14px;
+}
+
+details[open] > .notes-group .icon {
+  transform: rotate(90deg);
+}
+
+.notes-group .count {
+  margin-left: auto;
+  font-weight: 400;
+}
+
 .notes-item {
   display: flex;
   align-items: flex-start;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
 }
 
-.notes-item:hover {
+.notes-item + .notes-item {
+  margin-top: 6px;
+}
+
+.notes-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.notes-open:hover {
   background: var(--selected);
+}
+
+/* The thread and its button line up with the text of the row over them. */
+.notes-body > .btn {
+  align-self: flex-start;
+  margin: 2px 8px 6px;
+}
+
+.notes-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 8px 8px;
+  padding-left: 10px;
+  border-left: 2px solid var(--border);
+  user-select: text;
+}
+
+.notes-thread .md > :first-child {
+  margin-top: 2px;
+}
+
+.notes-thread .md > :last-child {
+  margin-bottom: 0;
+}
+
+.notes-who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.notes-who b {
+  font-weight: 600;
+}
+
+.notes-open > .notes-quote {
+  font: 12px/1.5 var(--font-code);
+  color: var(--muted-fg);
+  white-space: pre;
 }
 
 .notes-item.resolved .notes-open {
@@ -3232,7 +3316,6 @@ button.d-note-head:hover {
 }
 
 .notes-open {
-  flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -3265,18 +3348,23 @@ button.d-note-head:hover {
   font-weight: 600;
 }
 
+.notes-where .dir {
+  font-weight: 400;
+  color: var(--muted-fg);
+}
+
 .notes-empty {
   padding: 8px;
 }
 
-/* Review skills, under the notes: a section label with the count on the right, the paths, Add a skill or its path field. */
+/* Review skills: a section label with the count on the right, the paths, Add a skill or its path field. */
 .notes-skills {
+  width: 360px;
+  max-width: 100%;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  margin-top: 4px;
-  padding: 8px 4px 4px;
-  border-top: 1px solid var(--border);
+  padding: 6px;
 }
 
 .notes-skills-head {
