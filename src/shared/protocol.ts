@@ -85,7 +85,27 @@ export interface FileChange {
   oldPath?: string
 }
 
-/** A file changed by a commit selection, between two revisions (`from` null: the empty tree). */
+/** A file changed since HEAD and not committed. `status`: its whole change, `?` for a file git does not track. */
+export interface ChangedFile extends FileChange {
+  /** What of the change is in the index; a conflict has no side to put in. */
+  staged: 'all' | 'part' | 'none' | 'conflict'
+  /** What the index holds for it, to tell one content from another; absent when nothing of the change is in the index. */
+  index?: string
+}
+
+/** The uncommitted files, conflicts first, new ones last. The counts are of all of them, `files` holds at most 2,000. */
+export interface ChangesResult {
+  head: string | null
+  files: ChangedFile[]
+  total: number
+  /** Files with something in the index. */
+  staged: number
+  conflicts: number
+  /** Names HEAD and the index: a commit goes through only while they are the ones the list was read from. */
+  stamp: string
+}
+
+/** A file changed by a commit selection, between two revisions (`from` null: the empty tree). `to` may be `WORKTREE`: then `from` null is a file git does not track. */
 export interface SelectionFile extends FileChange {
   from: string | null
   to: string
