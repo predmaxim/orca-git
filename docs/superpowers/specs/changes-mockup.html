@@ -1,0 +1,45 @@
+<!doctype html><html class="dark"><head><meta charset="utf-8"><!-- Serve the repository root over HTTP with .ts files stripped of types (node:module stripTypeScriptTypes) and open ?v=a, b or c. -->
+<style>:root{--orca-background:#0a0a0a;--orca-foreground:#fafafa;--orca-card:#171717;--orca-card-foreground:#fafafa;--orca-popover:#171717;--orca-popover-foreground:#fafafa;--orca-primary:#e5e5e5;--orca-primary-foreground:#171717;--orca-secondary:#262626;--orca-secondary-foreground:#fafafa;--orca-muted:#262626;--orca-muted-foreground:#acacac;--orca-accent:#404040;--orca-accent-foreground:#fafafa;--orca-destructive:#ff6568;--orca-border:#ffffff12;--orca-input:#ffffff26;--orca-ring:#737373;--orca-radius:.625rem}</style><link rel="stylesheet" href="/src/ui/styles.css">
+<style>
+#app{height:100%;display:flex;flex-direction:column}
+.changes{gap:0}
+.ch-list{flex:1;min-height:0;overflow:auto;padding-bottom:6px}
+.ch-group{display:flex;align-items:center;gap:6px;height:26px;margin:2px 6px 0;padding:0 2px 0 4px;color:var(--fg);font-weight:500;font-size:12px}
+.ch-group .icon{color:var(--muted-fg)}
+.ch-group .n{color:var(--muted-fg);font-weight:400}
+.ch-group .tool{margin-left:auto;height:22px;min-width:22px;padding:0}
+.ch-row{padding:0 2px 0 22px}
+.ch-row .dir{color:var(--muted-fg);font-size:12px;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
+.ch-row .name{flex:none}
+.ch-row .tool{margin-left:auto;height:20px;min-width:22px;padding:0;visibility:hidden}
+.ch-row.hover{background:var(--hover)} .ch-row.hover .tool{visibility:visible;color:var(--fg)}
+.ch-row input{margin:0 2px 0 0;flex:none}
+.ch-form{flex:none;display:flex;flex-direction:column;gap:8px;padding:10px 12px 12px}
+.ch-form.bottom{border-top:1px solid var(--border)}
+.ch-form.top{padding-top:4px}
+.ch-form .field{width:100%;background:color-mix(in srgb,var(--input) 30%,transparent);border-color:var(--input)}
+.ch-form textarea{height:58px;resize:none}
+.ch-form .foot{display:flex;align-items:center;gap:8px}
+.ch-form .foot .muted{font-size:12px;margin-right:auto}
+.st-N .name,.st-N .status-letter{color:#d1675a}
+.c-row{display:flex;align-items:center;gap:10px;height:24px;padding:0 12px;white-space:nowrap}
+.c-row i{width:9px;height:9px;border-radius:50%;background:var(--c0);flex:none}
+.c-row span{overflow:hidden;text-overflow:ellipsis}
+</style></head><body><div id="app"></div><script type="module">
+import { h, icon, ICONS } from '/src/ui/dom.ts'
+import { fileIcon } from '/src/ui/fileicons.ts'
+ICONS.plus ??= '<path d="M5 12h14"/><path d="M12 5v14"/>'; ICONS.minus ??= '<path d="M5 12h14"/>'
+const v = new URLSearchParams(location.search).get('v')
+const staged = [['M','review.ts','src/worker'],['A','changes.ts','src/worker']]
+const rest = [['M','diff.ts','src/ui'],['M','review.ts','src/worker'],['D','old-notes.md','docs'],['N','changes.js','test']]
+const row = ([s,n,d], act, hover) => h('div',{class:`ft-row ch-row st-${s}${hover?' hover':''}`}, h('span',{class:'status-letter'}, s==='N'?'?':s), fileIcon(n), h('span',{class:'name'},n), h('span',{class:'dir'},d), h('button',{class:'tool'}, icon(act)))
+const group = (title,n,act) => h('div',{class:'ch-group'}, icon('chevronDown'), title, h('span',{class:'n'},n), h('button',{class:'tool'}, icon(act)))
+const form = (cls) => h('div',{class:`ch-form ${cls}`}, h('input',{class:'field',value:'Показать незакоммиченные файлы в панели'}), h('textarea',{class:'field',placeholder:'Описание'}), h('div',{class:'foot'}, h('span',{class:'muted'},'2 файла в индексе'), h('button',{class:'btn primary'},'Закоммитить')))
+const lists = () => h('div',{class:'ch-list'}, group('В индексе',2,'minus'), ...staged.map((f)=>row(f,'minus')), group('Не в индексе',4,'plus'), ...rest.map((f,i)=>row(f,'plus',i===0)))
+const checks = () => { const all=[['M','review.ts','src/worker','part'],['A','changes.ts','src/worker','on'],['M','diff.ts','src/ui',''],['D','old-notes.md','docs',''],['N','changes.js','test','']]
+  return h('div',{class:'ch-list'}, ...all.map(([s,n,d,c],i)=>{ const box=h('input',{type:'checkbox'}); box.checked=c==='on'; box.indeterminate=c==='part'; const r=h('div',{class:`ft-row ch-row st-${s}${i===2?' hover':''}`,style:'padding-left:8px'}, box, h('span',{class:'status-letter'}, s==='N'?'?':s), fileIcon(n), h('span',{class:'name'},n), h('span',{class:'dir'},d)); return r })) }
+const sec = (title, sum, open, ...body) => h('section',{class:`col-section${open?'':' collapsed'}`,style:open===true?'flex-grow:1':open?`flex:none;height:${open}px`:''}, h('div',{class:'sec-head'}, h('button',{class:'sec-toggle'}, icon(open?'chevronDown':'chevronRight'), h('span',{class:'sec-title'},title)), h('span',{class:'sec-summary'},sum)), h('div',{class:'sec-body changes'},...body))
+const commits = ['Say in the spec that it is the plugin that gives no sign…','Record in the spec how the guide’s line was checked…','Merge branch ‘feat/review-message’','Send review notes to a chat as the message itself…'].map((s)=>h('div',{class:'c-row'},h('i'),h('span',null,s)))
+const body = v==='a' ? [lists(), form('bottom')] : v==='b' ? [form('top'), lists()] : [checks(), form('bottom')]
+document.getElementById('app').append(h('div',{class:'column'}, sec('Ветки','main',false), sec('Изменения', v==='c'?'2 из 5 в индексе':'2 в индексе · 4', true, ...body), sec('Коммиты','',140,...commits), sec('Файлы','',false), sec('Подробнее','',false)))
+</script></body></html>

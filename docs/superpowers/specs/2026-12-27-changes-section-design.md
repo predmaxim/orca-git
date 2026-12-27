@@ -1,0 +1,78 @@
+# Changes: a section with the uncommitted files and a commit form
+
+Date: 2026-12-27. Status: layout picked by the user; waiting for approval.
+
+## Intent
+
+The user wants to see the files changed in the project and not committed yet, to pick what goes into the next commit, and to
+commit it with a title and a description, without leaving the panel. Like WebStorm's commit window, only simpler: "it is enough
+to have the index, the files in it, the files outside it and the form".
+
+This takes back a non-goal of the first design (2026-11-09: "Commit, stage, uncommitted changes: Orca's source control does
+that"). Orca's own Source Control panel stays as it is; both work on the same git index.
+
+## Goals, non-goals
+
+- Goal: one collapsible section, one list, a checkbox per file, a form with a title, a description and a Commit button.
+- Goal: a commit holds what the user saw in the index, even with agents working in the same worktree.
+- Not now: staging parts of a file, amend, commit and push, discarding changes, changelists, skipping hooks.
+- Open, for the day parts of a file can be staged (the user, 2026-12-27: "to think about when we get to it"): how to open what
+  goes into the commit and what stays outside of it apart. One idea: a switch in the Diff tab, All / In the index / Outside.
+
+## Approaches
+
+| | Layout | Decision |
+|---|---|---|
+| a | ![Two groups, the form below](assets/2026-12-27-changes-a-groups-form-below.png) Two groups, in the index and outside it, the form below | declined; it was the agent's pick |
+| b | ![Two groups, the form above](assets/2026-12-27-changes-b-groups-form-above.png) The same groups, the form above them | declined |
+| c | ![One list with checkboxes](assets/2026-12-27-changes-c-checkboxes-chosen.png) One list with checkboxes | **picked by the user, 2026-12-27**, with the count on the left and Commit on the right |
+
+The source of the mockups: [changes-mockup.html](changes-mockup.html).
+
+## Design
+
+**Place.** The section Changes stands between Branches and Commits: a new commit shows right below the form. It folds and
+resizes as the others do. Its header says "2 of 5 in the index". Without changes it says so in one line and shows no form.
+
+**List.** One row per file: checkbox, status letter, icon, name, folder. Tracked files first, then new ones (`?`), each by path.
+A file renamed in the index is one row with its old path in the tooltip. A first row, "All files", has the checkbox of the whole list.
+
+| Checkbox | Means | A click |
+|---|---|---|
+| on | all changes of the file are in the index | takes them out of the index; the file itself is not touched |
+| dash | a part is in the index (staged elsewhere, or edited after staging) | puts all of it into the index |
+| off | nothing is in the index | puts all of it into the index |
+
+A file with a merge conflict comes first with a red `U` and no checkbox: adding it would mark the conflict as resolved. While there is
+one, Commit is off and says why.
+
+**Diff.** A click on a row opens the Diff tab on all changes of that file, HEAD against the working copy, with ← / → to
+the next files of the list. A new file shows whole, as added. Review notes are off there: a note is tied to a committed version.
+When the list is read again, the open diff is too, with its place kept.
+
+**Form.** Title (one line, required) and description. The message is the title, an empty line, the description. The text is kept per
+repository until the commit succeeds, so closing the panel or a refused commit loses nothing. Under them the count of files in the
+index and Commit; Ctrl+Enter in either field does the same. Commit is off without a title or with an empty index. When the section
+is lower than the form, the whole section scrolls.
+
+**Commit.** Only the index goes in: a file with a dash goes with its staged part, and its tooltip says so. git runs its hooks and signing as
+in a terminal; while it runs, the button waits. A refusal (a hook, no name or email, a lock of another git) shows git's own words
+under the form. After success the fields empty, and the log, the branches and the list are read again.
+
+**Other writers.** Agents stage and commit in the same worktree. The list carries a stamp of the index (its entries and their blobs), and
+Commit sends it back: when the index is another one by then, nothing is committed, the list is read again, and the form says that the
+index changed.
+
+**When the list is read.** When the section opens, when the panel gets the focus, on Refresh, after every action of the panel, when the index
+changes, and when an agent finishes a turn. An edit saved in between, outside of git, shows at the next of these: git has no event
+for it, and watching a whole worktree costs a watcher per folder.
+
+## Left to the builder
+
+- `git status --porcelain=v2 -z` with untracked files listed one by one and `--no-optional-locks`, so that reading never writes the index the
+  watcher now follows. Paths go to `git add` and `git restore --staged` literally, by a file list on stdin; before the first commit of
+  a repository, `git rm --cached` takes a file out. The commit's message goes by stdin with `-F -`.
+- At most 2,000 rows; more say "and N more", and "All files" still takes them all.
+- The commands join `docs/git-safety.md`, one row each, with tests on temporary repositories: dash, rename, deletion, new file,
+  conflict, first commit, changed index, refused hook, paths with special characters.
+- A key for the section (`5`; 1 to 4 stay), labels in English and Russian, the README.
