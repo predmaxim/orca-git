@@ -60,10 +60,11 @@ async function run() {
   box.querySelector('.review-btn').click()
   await frame()
   const groups=[...document.querySelectorAll('.notes-list details')]
-  expect(groups.some(g=>g.querySelector('summary')?.textContent.includes('Outdated') && !g.open),'collapsed outdated group missing')
+  expect(groups.some(g=>g.querySelector('summary')?.textContent.includes('Outdated') && g.open),'the outdated group is missing or folded')
   expect(groups.some(g=>g.querySelector('summary')?.textContent.includes('Unassigned')),'worktree group missing')
   const outdated = groups.find(g=>g.querySelector('summary')?.textContent.includes('Outdated'))
-  outdated.open=true
+  expect(outdated.querySelector('.notes-thread')?.textContent.includes('first') && outdated.querySelector('.notes-thread').textContent.includes('why?'),'an outdated thread shows its messages at once')
+  expect(!document.querySelector('.notes-list .notes-skills') && !document.querySelector('.notes-list .notes-empty'),'the list holds neither the skills nor the empty note')
   const send = [...outdated.querySelectorAll('button')].find(b=>b.textContent.includes('Send this outdated'))
   send.click()
   await frame()
@@ -73,10 +74,19 @@ async function run() {
   box.querySelector('.review-btn').click()
   await frame()
   const unassigned = [...document.querySelectorAll('.notes-list details')].find(d=>d.querySelector('summary')?.textContent.includes('Unassigned'))
-  unassigned.open=true
   ;[...unassigned.querySelectorAll('button')].find(b=>b.textContent.includes('Include')).click()
   await frame()
   expect(calls.some(([name, input])=>name==='notes.include' && input.id==='legacy' && input.branch==='topic'),'unassigned discussion adoption missing')
+  // A group the user folds stays folded when the list is drawn again.
+  const folded = document.querySelector('.notes-list details')
+  folded.open = false
+  await frame()
+  expect(!document.querySelector('.notes-list details').open, 'the fold holds')
+  document.querySelector('.layer')?.click()
+  await frame()
+  box.querySelector('.review-btn[aria-label="Review skills"]').click()
+  await frame()
+  expect(document.querySelector('.popover .notes-skills')?.textContent.includes('Add a skill'), 'the skills open from a button of their own')
   view.dispose()
   const empty=mountDiff(box,{...options,review:true,branch:'topic',head:file.to,files:[],reason:'file gone',list:true})
   await frame()

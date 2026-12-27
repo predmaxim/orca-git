@@ -15,7 +15,7 @@ import { readDrafts, writeDraft, type ReviewDraft as Draft } from './reviewdraft
 import { browseDir, skillSuggestions } from './skillmodel.ts'
 
 export interface NotesView {
-  /** The header buttons: Notes (N) with the threads not resolved, and Send to an agent (N) while a thread is unsent. */
+  /** The header buttons: Notes (N) with the threads not resolved, Review skills, and Send to an agent (N) while a thread is unsent. */
   buttons: HTMLElement[]
   openList(): Promise<void>
   /** The rows that follow the row of `line` on `side`: the cards of the notes that end there, and the editor when it is open there. */
@@ -334,6 +334,7 @@ export function mountNotes(options: {
   const count = h('span', { class: 'review-count' })
   // An icon and the count, as the Diff tab's other tools; the name is in the tip and the label.
   const button = h('button', { class: 'tool review-btn', title: t('notesButtonTip'), onclick: () => void openList() }, icon('noteText'), count)
+  const skillsButton = h('button', { class: 'tool review-btn', title: t('skillsTitle'), 'aria-label': t('skillsTitle'), onclick: () => void openSkills() }, icon('skills'))
   // A press would drop the selection the button is for.
   const addButton = h(
     'button',
@@ -542,18 +543,18 @@ export function mountNotes(options: {
       return !owner || owner === options.branch
     })
     if (!visible.length) return []
-    return [h('h4', null, t('reviewDrafts')), ...visible.reverse().map(d => {
+    return visible.reverse().map(d => {
       const unassigned = !d.branch && !draftPlaces.get(d.key)?.branch
       return h('div', { class: 'notes-item' },
         h('button', { class: 'notes-open', title: t('reviewDraftResume'), onclick: () => resumeDraft(d) },
-          h('span', { class: 'notes-where' }, d.anchor.path, unassigned ? label('reviewLegacy') : null),
+          h('span', { class: 'notes-where' }, h('span', { class: 'path' }, d.anchor.path), unassigned ? label('reviewLegacy') : null),
           h('span', null, firstLine(d.text)), ...d.images.map(i => h('span', { class: 'muted' }, i.name))),
         dropTool('reviewDraftDelete', () => {
           if (editor?.draft === d.key) { closeEditor(); return }
           if (!storeDraft(d.key, null)) notify(t('reviewDraftFull'))
           else if (held && editor && !saving && !editor.sending.length && keepDraft(editor)) { held = false; options.closed() }
         }, false))
-    })]
+    })
   }
 
   /** Reveal after the current review list and its anchor projections have arrived. */
@@ -997,9 +998,9 @@ export function mountNotes(options: {
   }
 
   /**
-   * The review skills of the Notes list: each path with Remove, and Add a skill, which opens a path field with suggestions.
+   * The review skills: each path with Remove, and Add a skill, which opens a path field with suggestions.
    * Skills that could not be loaded show why, and nothing to change: a save would replace the stored list. A refused
-   * change shows here, under the field or the list: the notice line at the top of the list may be scrolled away.
+   * change shows here, under the field or the list.
    */
   function skillsSection(loaded: { skills: string[] } | { error: string }): HTMLElement {
     const el = h('div', { class: 'notes-skills' })
@@ -1103,19 +1104,21 @@ export function mountNotes(options: {
     return el
   }
 
+  async function openSkills(): Promise<void> {
+    const loaded = await api.skills(root).catch((caught) => ({ error: errorMessage(caught) }))
+    if (skillsButton.isConnected && !editorOnly()) showPopover(skillsButton, skillsSection(loaded))
+  }
+
   async function openList(): Promise<void> {
-    // The worker reads the agent's answers with the list: opening it shows the fresh ones. The review skills come with them.
-    const loading = load()
-    const skills = api.skills(root).catch((caught) => ({ error: errorMessage(caught) }))
-    await loading
-    const loadedSkills = await skills
+    // The worker reads the agent's answers with the list: opening it shows the fresh ones.
+    await load()
     if (!button.isConnected || editorOnly()) return
-    const section = skillsSection(loadedSkills)
-    const box = h('div', { class: 'notes-list' }, section)
-    const opened = new Set<string>()
-    const group = (key: MessageKey, list: ReviewNote[]) => list.length ? [h('details', {
-      open: opened.has(key), ontoggle: (event: Event) => (event.currentTarget as HTMLDetailsElement).open ? opened.add(key) : opened.delete(key)
-    }, h('summary', null, t(key), ' (', String(list.length), ')'), ...list.map(n => item(n)))] : []
+    const box = h('div', { class: 'notes-list' })
+    /** The groups the user has folded: a redraw keeps them so. */
+    const folded = new Set<string>()
+    const group = (key: MessageKey, rows: HTMLElement[]) => rows.length ? [h('details', {
+      open: !folded.has(key), ontoggle: (event: Event) => (event.currentTarget as HTMLDetailsElement).open ? folded.delete(key) : folded.add(key)
+    }, h('summary', { class: 'notes-group' }, icon('chevronRight'), t(key), h('span', { class: 'count' }, String(rows.length))), ...rows)] : []
     const fill = () => {
       // The resolved threads last.
       const sorted = [...notes].sort((a, b) => Number(a.resolvedAt !== undefined) - Number(b.resolvedAt !== undefined) || a.path.localeCompare(b.path) || a.start.line - b.start.line)
@@ -1126,9 +1129,8 @@ export function mountNotes(options: {
         confirming = true
         ;(event.currentTarget as HTMLElement).textContent = t('notesClearConfirm')
       }
-      // The skills stay in place: a redraw of the notes keeps the open path field, its text and its focus.
-      while (box.firstChild && box.firstChild !== section) box.firstChild.remove()
-      section.before(
+      const drafts = draftItems()
+      box.replaceChildren(
         ...(said.length ? [h('div', { class: 'warning notes-notice' }, icon('warning'), h('div', null, ...said.map((text) => h('div', null, text))))] : []),
         ...(sorted.length
           ? [
@@ -1139,10 +1141,10 @@ export function mountNotes(options: {
                 h('button', { class: 'tool', onclick: clearAll }, t('notesClearAll'))
               ),
               ...sorted.filter(n => !n.outdated).map(n => item(n)),
-              ...group('reviewOutdated', sorted.filter(n => n.outdated))
+              ...group('reviewOutdated', sorted.filter(n => n.outdated).map(n => item(n)))
             ]
-          : [h('div', { class: 'notes-empty muted' }, t('notesEmpty'))]),
-        ...group('reviewLegacy', legacy), ...draftItems()
+          : legacy.length || drafts.length ? [] : [h('div', { class: 'notes-empty muted' }, t('notesEmpty'))]),
+        ...group('reviewLegacy', legacy.map(n => item(n))), ...group('reviewDrafts', drafts)
       )
     }
     fill()
@@ -1263,33 +1265,40 @@ export function mountNotes(options: {
     const index = shownIn(n)
     // A live thread the view does not show opens in the whole branch, where it can be answered.
     const elsewhere = view !== undefined && !n.outdated && !n.reviewPath
+    // A thread the code does not show is read here, whole.
+    const whole = n.outdated || legacy.includes(n)
+    const at = `${n.path}:${lineSpan(n)}`
+    const name = n.path.lastIndexOf('/') + 1
     return h(
       'div',
       { class: `notes-item${n.resolvedAt !== undefined ? ' resolved' : ''}` },
       h(
-        'button',
-        { class: 'notes-open', onclick: () => (index >= 0 ? reveal(index, n.id) : void openCommit(n.id, elsewhere)) },
+        'div',
+        { class: 'notes-body' },
         h(
-          'span',
-          { class: 'notes-where' },
-          h('span', { class: 'path', title: `${n.path}:${lineSpan(n)}` }, `${n.path}:${lineSpan(n)}`),
-          label(placedSide(n) === 'old' ? 'noteSideOld' : 'noteSideNew'),
-          ...labels(n),
-          n.outdated ? outdatedLabel(n, true) : null,
-          elsewhere ? h('span', { class: 'd-label', title: t('noteNotInViewTip') }, t('noteNotInView')) : null,
-          h('span', { class: 'muted' }, t('noteMessages', { count: n.messages.length }))
+          'button',
+          { class: 'notes-open', onclick: () => (index >= 0 ? reveal(index, n.id) : void openCommit(n.id, elsewhere)) },
+          h(
+            'span',
+            { class: 'notes-where' },
+            h('span', { class: 'path', title: at }, h('span', { class: 'dir' }, at.slice(0, name)), at.slice(name)),
+            label(placedSide(n) === 'old' ? 'noteSideOld' : 'noteSideNew'),
+            ...labels(n),
+            n.outdated ? outdatedLabel(n, true) : null,
+            elsewhere ? h('span', { class: 'd-label', title: t('noteNotInViewTip') }, t('noteNotInView')) : null,
+            whole ? null : h('span', { class: 'muted' }, t('noteMessages', { count: n.messages.length }))
+          ),
+          h('span', { class: 'notes-quote' }, whole ? n.quote : firstLine(n.quote)),
+          whole ? null : h('span', null, firstLine(n.messages[0]?.body ?? ''))
         ),
-        h('span', { class: 'mono muted' }, firstLine(n.quote)),
-        h('span', null, firstLine(n.messages[0]?.body ?? ''))
+        ...(whole ? [
+          h('div', { class: 'notes-thread' }, ...n.messages.map(m => h('div', null,
+            h('div', { class: 'notes-who' }, h('b', null, authorOf(m)), ...verdict(m)), h('div', { class: 'md' }, mdDom(m.body, openLink)), ...(m.images ?? []).map(i => thumbnail(root, i))))),
+          legacy.includes(n)
+            ? h('button', { class: 'btn', onclick: () => void change(n.id, api.noteInclude(root, n.id, options.branch, options.head)) }, t('reviewInclude'))
+            : stateOf(n) === 'unsent' ? h('button', { class: 'btn', onclick: (event: MouseEvent) => void openSend(n, event.currentTarget as HTMLButtonElement) }, t('reviewSendOne')) : null
+        ] : [])
       ),
-      // The list is narrow: its rows say it by the look and the label only.
-      ...((n.outdated || legacy.includes(n)) ? [
-        h('details', null, h('summary', null, t('noteMessages', {count:n.messages.length})), h('pre', null, n.quote),
-          ...n.messages.map(m => h('div', {class:'d-note-msg'}, h('b', null, authorOf(m)), mdDom(m.body, openLink), ...(m.images ?? []).map(i => thumbnail(root,i))))),
-        legacy.includes(n)
-          ? h('button', {class:'tool', onclick: () => void change(n.id, api.noteInclude(root,n.id,options.branch,options.head))}, t('reviewInclude'))
-          : stateOf(n) === 'unsent' ? h('button', {class:'tool', onclick:(event:MouseEvent) => void openSend(n,event.currentTarget as HTMLButtonElement)}, t('reviewSendOne')) : null
-      ] : []),
       dropTool('noteDeleteThread', () => void remove([n.id]), false)
     )
   }
@@ -1345,7 +1354,7 @@ export function mountNotes(options: {
   document.addEventListener('scroll', onScroll, true)
 
   return {
-    buttons: [button, sendButton],
+    buttons: [button, skillsButton, sendButton],
     openList,
     rowsAfter(side, line, mode) {
       if (editorOnly()) return []
