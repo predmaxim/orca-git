@@ -2039,11 +2039,6 @@ input[type='radio']:focus-visible {
   margin-right: 4px;
 }
 
-.diff-file-tools {
-  display: flex;
-  gap: 4px;
-}
-
 .diff-header .spacer {
   flex: 1;
 }
@@ -2051,8 +2046,8 @@ input[type='radio']:focus-visible {
 .diff-header .sep {
   width: 1px;
   height: 16px;
-  margin: 0 4px;
-  background: var(--border);
+  margin: 0 6px;
+  background: var(--input);
 }
 
 .seg {
@@ -2243,18 +2238,18 @@ input[type='radio']:focus-visible {
   font-display: swap;
 }
 
-/* WebStorm's colors come with its type: JetBrains Mono 13 px, and its line height 1.2 of the font's height (1.32 em) is 21 px. */
+/* WebStorm's colors come with its type: JetBrains Mono, and its line height 1.2 of the font's height (1.32 em), 21 px at 13 px.
+   The size is Orca's editor size, which Orca's zoom (Ctrl with plus, minus or the wheel) changes: diff-app.ts reads it. */
 .diff-lines {
-  font: 13px/21px "JetBrains Mono", var(--font-code);
+  font: var(--editor-size, 13px) / round(calc(var(--editor-size, 13px) * 1.584), 1px) "JetBrains Mono", var(--font-code);
   letter-spacing: 0;
   tab-size: 4;
   min-width: min-content;
 }
 
-/* Orca's colors come with Orca's editor font, which diff-app.ts reads from Orca. */
+/* Orca's colors come with the rest of Orca's editor font. */
 :root[data-diff-colors='orca'] .diff-lines {
   font-family: var(--editor-font, var(--font-code));
-  font-size: var(--editor-size, 13px);
   font-weight: var(--editor-weight, normal);
   line-height: var(--editor-line, 1.5);
   font-variant-ligatures: var(--editor-ligatures, normal);
@@ -2312,8 +2307,8 @@ input[type='radio']:focus-visible {
    10,000 lines. Unwrapped code rows are one line tall; the rows of notes are left out, their height varies. */
 .diff-lines:not(.wrap) .d-row:not(.d-notes) {
   content-visibility: auto;
-  /* One line of the code's own height until laid out: 21 px in WebStorm's type, Orca's editor line in its own. */
-  contain-intrinsic-block-size: auto 1lh;
+  /* One line of the code's own height. Set, not contain-intrinsic-size: Chromium (158) leaves a row out of view at its old one after a zoom. */
+  height: 1lh;
 }
 
 /* A hundred characters in the code's font, for the width of a character (the scroll bars' length). */
@@ -2331,12 +2326,11 @@ input[type='radio']:focus-visible {
   bottom: 0;
   z-index: 1;
   display: grid;
-  font: 13px/1 "JetBrains Mono", var(--font-code);
+  font: var(--editor-size, 13px)/1 "JetBrains Mono", var(--font-code);
 }
 
 :root[data-diff-colors='orca'] .diff-hbars {
   font-family: var(--editor-font, var(--font-code));
-  font-size: var(--editor-size, 13px);
 }
 
 .diff-hbars.split {

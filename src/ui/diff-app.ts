@@ -19,7 +19,7 @@ applyColors()
 orca.settings.onDidChange(({ key }) => key === 'diffColors' && applyColors())
 
 type Typography = { cssFontFamily: string; fontSize: number; fontWeight: string; lineHeight: number; fontLigatures: boolean }
-/** Orca's file editor font, for the Orca colors; Monaco reads a line height under 8 as a multiple of the font size and 0 as its own default. */
+/** Orca's file editor font: its size for both palettes (Ctrl with plus, minus or the wheel changes it in Orca), the rest for the Orca colors. Monaco reads a line height under 8 as a multiple of the font size and 0 as its own default. */
 const applyTypography = (font: Typography) => {
   const style = document.documentElement.style
   style.setProperty('--editor-font', font.cssFontFamily)
@@ -32,7 +32,7 @@ const applyTypography = (font: Typography) => {
 }
 if (orca.host.has('editor.readTypography')) {
   orca.host.call('editor.readTypography').then(applyTypography, () => undefined)
-  orca.on('editor.typography.changed', applyTypography)
+  orca.on('editor.typography.changed', (font: Typography) => (view ? view.keepPlace(() => applyTypography(font)) : applyTypography(font)))
 }
 
 const PREFS_KEY = 'git-log.prefs.diff'
