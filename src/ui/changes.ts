@@ -340,7 +340,7 @@ export function mountChanges(section: Section, host: ChangesHost): ChangesView {
   function current(path: string | null): void {
     if (path === currentPath) return
     currentPath = path
-    for (const el of files.querySelectorAll<HTMLElement>('.ch-row')) el.classList.toggle('current', path !== null && el.dataset.key === `/${path}`)
+    for (const el of Array.from(files.querySelectorAll<HTMLElement>('.ch-row'))) el.classList.toggle('current', path !== null && el.dataset.key === `/${path}`)
     files.querySelector('.current')?.scrollIntoView({ block: 'nearest' })
   }
 

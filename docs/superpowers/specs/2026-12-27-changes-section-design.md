@@ -47,7 +47,7 @@ A file with a merge conflict comes first with a red `U` and no checkbox: adding 
 one, Commit is off and says why.
 
 **Diff.** A click on a row opens the Diff tab on all changes of that file, HEAD against the working copy, with ← / → to
-the next files of the list. A new file shows whole, as added. Review notes are off there: a note is tied to a committed version.
+the next files of the list. A new file shows whole, as added. Review notes work there (see "Notes on uncommitted files").
 When the list is read again, the open diff is too, with its place kept.
 
 **Form.** Title (one line, required) and description. The message is the title, an empty line, the description. The text is kept per
@@ -96,3 +96,18 @@ for it, and watching a whole worktree costs a watcher per folder.
   both guards. It cannot be told from what a hook means to add (a formatter's `git add`), so the commit stands, and the banner names the files that were not in the list.
 - Files go in and out of the index with `git update-index`, one path each: `git add` and `git restore`, as planned, take a path with all that lies below it.
 - While a commit runs its text is locked, and the index it empties is not called another hand's; the worker tells every frame when it is through.
+
+## Notes on uncommitted files
+
+Asked for on 2026-12-28: "in the Changes section one can make notes too, even when the review mode is off". Until then the design had notes off there, as a note
+was tied to a commit.
+
+- **What a note is about.** The version of the file shown, stored as a git blob when the tab reads it (`git hash-object -w`), and the HEAD of the time. The
+  threads are placed with the code reviews use (`reviewThreads`), over the uncommitted files in place of the branch's. Declined: a snapshot commit of the
+  whole working copy for each reading, which would write every new file, however large.
+- **Where it shows.** In the Diff tab of an uncommitted file, whatever the review mode says: threads of the branch that have their place in the file, those of
+  committed code too. One whose lines changed goes to Outdated. When the code is committed, Changes lets the note go and the review of the branch has it; a review
+  does not call a note outdated while its code is not committed.
+- **While writing.** The file is not read again until the editor closes. A note on a version the file has left meanwhile is saved and carried.
+- **The agent** reads "not committed yet" in place of the commit, or, for lines changed since, the command that prints the version the note is about.
+- **Limits.** No notes on files over 5 MiB, links and submodules, nor before the first commit. A version that is never committed can be cleaned up by git after two weeks.

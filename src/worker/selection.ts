@@ -114,7 +114,7 @@ export async function readWorktreeDiff(git: Git, from: string | null, path: stri
   if (!path || typeof path !== 'string') throw new Error(t('missingFilePath'))
   // git would follow a link to a folder and compare what is in there.
   if (from === null && lstatSync(join(git.root, path)).isSymbolicLink()) {
-    return { path, hunks: [{ oldStart: 0, newStart: 1, section: '', lines: [{ kind: '+', new: 1, text: readlinkSync(join(git.root, path)) }] }] }
+    return { path, binary: false, truncated: false, hunks: [{ oldStart: 0, newStart: 1, section: '', lines: [{ kind: '+', new: 1, text: readlinkSync(join(git.root, path)) }] }] }
   }
   const command = ['--no-optional-locks', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--full-index', `-U${wholeFile ? 1_000_000 : 3}`]
   const paths = [...(oldPath && oldPath !== path ? [literal(oldPath)] : []), literal(path)]
