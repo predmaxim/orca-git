@@ -255,6 +255,12 @@ async function run() {
   await pause(100)
   const bottom = $('.col-section[data-section="details"]').getBoundingClientRect().bottom
   expect(Math.abs(bottom - 900) < 2, 'the last section ends at ' + bottom)
+  // Also when the only open one is Changes without a change, which is one line tall next to others.
+  files = []
+  localStorage.setItem('git-log.prefs.panel', JSON.stringify({ sections: { collapsed: { branches: true, commits: true, files: true, details: true } } }))
+  mount()
+  await until(() => $('.sec-body.changes')?.textContent.includes('No uncommitted changes.'), 'the empty section is open')
+  expect(Math.abs($('.col-section[data-section="details"]').getBoundingClientRect().bottom - 900) < 2, 'with nothing but empty Changes open the last section ends at ' + $('.col-section[data-section="details"]').getBoundingClientRect().bottom)
   // The sections' digits go down the column.
   const press = (n) => panel.contentDocument.body.dispatchEvent(new KeyboardEvent('keydown', { key: String(n), code: 'Digit' + n, bubbles: true, cancelable: true }))
   for (const [i, id] of ['branches', 'changes', 'commits', 'files', 'details'].entries()) {

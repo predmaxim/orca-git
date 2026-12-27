@@ -68,7 +68,7 @@ export interface Section {
   /** The chevron and title button that folds the section. */
   toggle: HTMLButtonElement
   setSummary(text: string): void
-  /** `on`: open, the section is only as tall as what it holds, and leaves the rest to the others. */
+  /** `on`: open, the section is only as tall as what it holds, and leaves the rest to the other open ones. */
   setSlim(on: boolean): void
 }
 
@@ -78,8 +78,8 @@ export function createColumn(ids: SectionId[], prefs: SectionPrefs, onChange: ()
   const parts = new Map<SectionId, Section & { splitter: HTMLElement | null }>()
 
   const slim = new Set<SectionId>()
-  /** Open with a share of the height. */
-  const sized = (id: SectionId) => !prefs.collapsed[id] && !slim.has(id)
+  /** Open with a share of the height: a slim one too when no other is open, or the column would end in the air. */
+  const sized = (id: SectionId) => !prefs.collapsed[id] && (!slim.has(id) || !ids.some((other) => !prefs.collapsed[other] && !slim.has(other)))
 
   /** The nearest sized section above `index`: the splitter above a sized section resizes against it. */
   const openAbove = (index: number): SectionId | undefined => {
@@ -92,7 +92,7 @@ export function createColumn(ids: SectionId[], prefs: SectionPrefs, onChange: ()
       const part = parts.get(id)!
       const open = !prefs.collapsed[id]
       part.root.classList.toggle('collapsed', !open)
-      part.root.classList.toggle('slim', slim.has(id))
+      part.root.classList.toggle('slim', slim.has(id) && !sized(id))
       // Only the ratio counts, but CSS hands out no more than the sum when it is under 1, and the column would end in the air.
       part.root.style.flexGrow = sized(id) ? String(prefs.weights[id] * 1000) : ''
       part.toggle.setAttribute('aria-expanded', String(open))

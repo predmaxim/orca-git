@@ -85,7 +85,7 @@ for it, and watching a whole worktree costs a watcher per folder.
 ## As built
 
 - The section takes the largest share of the height at first (weight 3), as the form needs about 150 px; without changes it is one line tall and
-  leaves its height to the others.
+  leaves its height to the other open sections; with none of them open it fills the column, so that the last header stays at the bottom.
 - A repository inside this one (`? dir/` in git's status: an agent's worktree) is neither listed nor taken by "All files": git would add a link to its commit.
 - A file taken out of the index with `git rm --cached` and still on the disk is one row with a dash.
 - The commit is refused while a rebase is stopped, as every action of the panel that moves HEAD; it ends a merge, a cherry-pick or a revert.
