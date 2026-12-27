@@ -48,7 +48,7 @@ export function entityAction(binding: KeyBinding, entries: MenuEntry[] | string 
   return { run: entry.run }
 }
 
-const AREA_KEYS: Partial<Record<KeyId, SectionId>> = { area1: 'branches', area2: 'commits', area3: 'files', area4: 'details', area5: 'changes' }
+const AREA_KEYS: Partial<Record<KeyId, SectionId>> = { area1: 'branches', area2: 'changes', area3: 'commits', area4: 'files', area5: 'details' }
 // Where keys belong to what is typed or chosen: fields, menus, dialogs.
 const TYPING = 'input, textarea, select, [contenteditable], .overlay, .menu, .popover'
 

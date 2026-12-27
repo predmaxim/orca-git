@@ -80,7 +80,7 @@ for it, and watching a whole worktree costs a watcher per folder.
 - At most 2,000 rows; more say "and N more", and "All files" still takes them all.
 - The commands join `docs/git-safety.md`, one row each, with tests on temporary repositories: dash, rename, deletion, new file,
   conflict, first commit, changed index, refused hook, paths with special characters.
-- A key for the section (`5`; 1 to 4 stay), labels in English and Russian, the README.
+- Labels in English and Russian, the README. The sections' digits follow the column: `2` is Changes, and Commits, Files and Details are `3` to `5` (the user, 2026-12-28).
 
 ## As built
 

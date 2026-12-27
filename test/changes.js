@@ -248,6 +248,23 @@ async function run() {
   const height = (id) => $(`.col-section[data-section="${id}"]`).getBoundingClientRect().height
   expect(height('changes') < 90 && height('commits') > height('changes') * 2, 'an empty section leaves its height to the others: ' + height('changes'))
 
+  // The one open section fills the column, however small its share of the height was dragged: the folded one under it stands at the bottom.
+  localStorage.setItem('git-log.prefs.panel', JSON.stringify({ sections: { collapsed: { branches: true, changes: true, commits: true, details: true }, weights: { files: 0.4 } } }))
+  mount()
+  await until(() => $('.col-section[data-section="details"]'), 'the panel starts')
+  await pause(100)
+  const bottom = $('.col-section[data-section="details"]').getBoundingClientRect().bottom
+  expect(Math.abs(bottom - 900) < 2, 'the last section ends at ' + bottom)
+  // The sections' digits go down the column.
+  const press = (n) => panel.contentDocument.body.dispatchEvent(new KeyboardEvent('keydown', { key: String(n), code: 'Digit' + n, bubbles: true, cancelable: true }))
+  for (const [i, id] of ['branches', 'changes', 'commits', 'files', 'details'].entries()) {
+    press(i + 1)
+    expect($('.current-area')?.dataset.section === id, `${i + 1} goes to ${$('.current-area')?.dataset.section}`)
+  }
+  localStorage.removeItem('git-log.prefs.panel')
+  mount()
+  await until(() => $('.col-section[data-section="changes"] .sec-toggle'), 'the panel is back')
+
   // Folded, the section asks git nothing; opened, it reads what it missed.
   $('.col-section[data-section="changes"] .sec-toggle').click()
   const asked = sent('changes.list').length
