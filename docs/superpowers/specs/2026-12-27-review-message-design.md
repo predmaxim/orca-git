@@ -111,8 +111,8 @@ more than about 250 thousand tokens, the switch to the one-line form past 16,000
   (Claude Code adds its own reminder for a file read with Read): 16 Sonnet chats, 4 for each line and each of Bash and Read.
   With the prototype's line 1 of 8 opened the guide after the compaction, with the new one 8 of 8. Opus 5.6 opened it
   with both, 5 of 5 each. The next note in the same chat did not make either read it again (17 of 17).
-- A review skill edited in place keeps its path, so the guide keeps its name: an agent that has read the skill in this chat gets
-  no sign to read it again.
+- A review skill edited in place keeps its path, so the guide keeps its name: the plugin gives an agent
+  that has read the skill in this chat no sign to read it again. Claude Code may tell it on its own; not checked.
 - `Reviewed in:` goes only with the first send of a thread; a reply names `notes.md`, which has it.
 - The head of `notes.md` holds the form of the answer and no more; the rest is in the guide.
 - The one-line prompt is checked before anything is written, so a refused path leaves no folder.
