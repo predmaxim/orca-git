@@ -97,15 +97,16 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   Side by side and Whole file. Side by side or unified, with changed words highlighted and syntax
   highlighting for 24 languages, in the colors the **Diff colors** setting picks. **WebStorm** (the
   default): WebStorm 2026.2's Islands Dark and Islands Light, the editor background included, gray
-  deleted lines, no hatching on the side without lines, in JetBrains Mono 13 px with WebStorm's line height
-  (1.2 of the font's height, 21 px), the font bundled with the plugin. **Orca**: the colors and font of
+  deleted lines, no hatching on the side without lines, in JetBrains Mono with WebStorm's line height
+  (1.2 of the font's height, 21 px at 13 px), the font bundled with the plugin. **Orca**: the colors and font of
   Orca's file editor with a theme that brings no editor colors of its own (Monaco's dark and light themes),
   because Orca does not pass a theme's editor colors to plugins
   ([stablyai/orca#40879](https://github.com/stablyai/orca/issues/40879)); a theme with its own editor
   colors shows other colors in Orca's editor. The highlighter knows tokens, not meaning: it cannot tell a
   local function from a global one the way WebStorm does, so a few names are colored by their place
   instead (parameters plain, object keys and properties as fields). A change of the setting applies at
-  once. Toggle **Whole file** for full context: a 5 px map of the whole file then runs along the right
+  once. The code has the size of Orca's file editor, and Orca's editor zoom (Ctrl with +, - or 0) changes both; the line at the
+  top of the view stays there. Toggle **Whole file** for full context: a 5 px map of the whole file then runs along the right
   edge, past the scroll bar, with a mark for each block of changes (green added, blue modified, gray
   deleted: the colors of the file statuses) and, over them, a yellow mark for each review note (faded
   when resolved). The marks are measured from the rows shown, so they follow wrapped lines and opened

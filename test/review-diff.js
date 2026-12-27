@@ -20,6 +20,7 @@ async function run() {
     if (name==='range.diff' && input.path==='b.txt') return {path:'b.txt',hunks:[{oldStart:1,newStart:1,section:'',text:' a\n b\n-c\n+C\n d\n e'}]}
     // The WebStorm look: a hunk below line 1 (a fold above it) with a line longer than its half.
     if (name==='range.diff' && input.path==='w.txt') return {path:'w.txt',hunks:[{oldStart:10,newStart:10,section:'fn',text:' keep\n-old line\n+new line '+'x'.repeat(400)+'\n keep too'}]}
+    if (name==='range.diff' && input.path==='z.txt') return {path:'z.txt',hunks:[{oldStart:1,newStart:1,section:'',text:Array.from({length:600},(_,i) => (i===5?'+':' ')+'line '+i).join('\n')}]}
     if (name==='range.diff') return {path:file.path,hunks:[{oldStart:0,newStart:1,section:'',text:'+x'}]}
     if (name==='notes.review' && input.view) return {notes:viewNotes,legacy:[]}
     // notes.open shows the outdated note in its original context: no labels of a view there.
@@ -189,6 +190,22 @@ async function run() {
   await frame()
   expect(JSON.stringify(prefs.at(-1)) === JSON.stringify(['split', true, true]) && calls.some(([n, i]) => n==='range.diff' && i.root==='/ws' && i.wholeFile===true), 'a click on a fold shows the whole file')
   ws.dispose()
+  // Orca's editor zoom: the code takes the new size, and the line at the top of the view stays there, rows out of view included.
+  const zoomed = mountDiff(box, {...options, root:'/zoom', mode:'split', wholeFile:true, files:[{...wfile, path:'z.txt'}]})
+  await frame()
+  await frame()
+  const pane = box.querySelector('.diff-body')
+  pane.scrollTop = 6000
+  await frame()
+  const topRow = () => [...box.querySelectorAll('.d-row')].findIndex(row => row.getBoundingClientRect().bottom > pane.getBoundingClientRect().top + 1)
+  const topBefore = topRow()
+  for (const size of ['15px', '18px', '13px']) {
+    zoomed.keepPlace(() => document.documentElement.style.setProperty('--editor-size', size))
+    await frame()
+    expect(getComputedStyle(box.querySelector('.diff-lines')).fontSize === size && topBefore > 200 && topRow() === topBefore, `zoom to ${size} moved the view from row ${topBefore} to ${topRow()}`)
+  }
+  document.documentElement.style.removeProperty('--editor-size')
+  zoomed.dispose()
   // An added file has no old version: its half says so.
   const added = mountDiff(box, {...options, root:'/added', files:[file], wrap:false})
   await frame()

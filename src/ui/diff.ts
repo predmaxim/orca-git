@@ -277,8 +277,13 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
       title,
       h('div', { class: 'spacer' }),
       count,
+      // Three groups: how the halves stand, how much of the file shows, and the way out to the file itself.
       h('div', { class: 'seg' }, splitButton, unifiedButton),
-      h('div', { class: 'diff-file-tools' }, wrapButton, wholeButton, openButton),
+      h('span', { class: 'sep' }),
+      wrapButton,
+      wholeButton,
+      h('span', { class: 'sep' }),
+      openButton,
       // The review's own group, last: what the view shows first, then what to do with the notes.
       ...(notes ? [h('span', { class: 'sep' }), ...notes.buttons] : [])
     ),
@@ -580,6 +585,14 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
   })
   return {
     notes,
+    /** Runs `change`, a new size of the code, with the row at the top of the view kept in its place. */
+    keepPlace(change: () => void) {
+      const { left, top } = body.getBoundingClientRect()
+      const row = document.elementFromPoint(left + 1, top + 1)?.closest('.diff-lines > *')
+      const before = row?.getBoundingClientRect().top ?? 0
+      change()
+      if (row) body.scrollTop += row.getBoundingClientRect().top - before
+    },
     dispose() {
       token++
       document.removeEventListener('keydown', onKey)
