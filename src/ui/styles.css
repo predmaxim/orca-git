@@ -122,6 +122,11 @@ textarea {
   color: inherit;
 }
 
+/* As in Orca: the hand over everything that is pressed, the arrow over a disabled one and over the items of a menu. */
+:where(button, summary, select, input[type='checkbox'], input[type='radio']):where(:not(:disabled)) {
+  cursor: pointer;
+}
+
 input[type='checkbox'],
 input[type='radio'] {
   accent-color: var(--primary);
@@ -313,7 +318,6 @@ input[type='radio'] {
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted-fg);
-  cursor: default;
   white-space: nowrap;
 }
 
@@ -533,6 +537,7 @@ input[type='radio'] {
   padding: 4px 8px 0 6px;
   color: var(--muted-fg);
   white-space: nowrap;
+  cursor: pointer;
 }
 
 /* Orca's section label: 11px, semibold, uppercase, spaced, muted. It keeps its width: a long summary beside it ellipsizes instead. */
@@ -1658,7 +1663,6 @@ textarea.field {
   color: inherit;
   font-weight: 500;
   white-space: nowrap;
-  cursor: default;
 }
 
 .btn:hover {
@@ -2715,7 +2719,6 @@ button.d-note-head:hover {
   color: inherit;
   font: inherit;
   text-align: left;
-  cursor: default;
 }
 
 .d-note-fold > .icon {
@@ -3161,6 +3164,10 @@ button.d-note-head:hover {
   color: var(--muted-fg);
   font: 12px var(--font-ui);
   overflow-wrap: anywhere;
+}
+
+/* An image on its way to the note: only its name, nothing to press. */
+span.d-image {
   cursor: default;
 }
 
@@ -3350,7 +3357,7 @@ button.d-note-head:hover {
   border-bottom: 1px solid var(--border);
 }
 
-/* A group of the list, open until folded: Orca's section label with a chevron before it and the count on the right. */
+/* A group of the list that folds: Orca's section label with a chevron before it and the count on the right. */
 .notes-group {
   display: flex;
   align-items: center;
@@ -3362,7 +3369,6 @@ button.d-note-head:hover {
   letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--muted-fg);
-  cursor: default;
 }
 
 .notes-group .icon {
@@ -3475,7 +3481,6 @@ details[open] > .notes-group .icon {
   border-radius: var(--radius-sm);
   background: none;
   text-align: left;
-  cursor: default;
 }
 
 .notes-open > * {

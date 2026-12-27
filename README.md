@@ -181,7 +181,7 @@ editor tab, and a right-click menu to rewrite history. The interface follows Orc
   tab with its name and size, and Esc, a click outside it or × closes it. Links open
   in the browser. **Notes** opens the active review's discussions. **Outdated** and
   **Unassigned in this worktree** show each thread whole, with the code it was written on, and a button that sends the one or takes the other
-  into the review; a click on a group's name folds it.
+  into the review; a click on a group's name folds or unfolds it (**Unassigned in this worktree** starts folded).
   In the view of a commit or a run, a note shows on the version it was written on and on later ones,
   never on an earlier commit (a note written in the whole branch is hidden in the views of its older
   commits), and not where the view lacks its file. A note whose lines the view rewrote stands on the

@@ -261,6 +261,10 @@ async function run() {
   mount()
   await until(() => $('.sec-body.changes')?.textContent.includes('No uncommitted changes.'), 'the empty section is open')
   expect(Math.abs($('.col-section[data-section="details"]').getBoundingClientRect().bottom - 900) < 2, 'with nothing but empty Changes open the last section ends at ' + $('.col-section[data-section="details"]').getBoundingClientRect().bottom)
+  // As in Orca, the hand over what is pressed and the arrow over a disabled button.
+  const pressed = $$('button, select, input[type=checkbox], .sec-head').filter((b) => b.offsetParent)
+  const wrong = pressed.filter((b) => getComputedStyle(b).cursor !== (b.disabled ? 'default' : 'pointer'))
+  expect(pressed.length > 10 && !wrong.length, pressed.length + ' pressed, a wrong cursor over: ' + wrong.map((b) => b.outerHTML.slice(0, 90)))
   // Every section folds, the last open one too: the headers then stand together at the top, also in a fresh frame. One opened
   // pushes the folded ones under it to the bottom.
   const sec = (id) => $(`.col-section[data-section="${id}"]`)
