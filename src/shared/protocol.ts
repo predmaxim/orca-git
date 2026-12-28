@@ -495,8 +495,8 @@ declare module 'orca' {
     'changes.stage': { input: { root: string; paths: string[] | null; on: boolean }; output: { ok: boolean; message: string; changes?: ChangesResult } }
     /** Commits the index while `stamp` is still its list's; `moved`: it is not, and nothing was committed. */
     'changes.commit': { input: { root: string; message: string; stamp: string; id?: string }; output: ActionResult & { moved?: true } }
-    /** Opens the Diff tab on the uncommitted file `path`, with the others of the list one arrow away. */
-    'changes.open': { input: { root: string; path: string }; output: { ok: boolean; reason?: string } }
+    /** Opens the Diff tab on the uncommitted file `path`, with the others of the list one arrow away; `folders`: in the order of their folder tree. */
+    'changes.open': { input: { root: string; path: string; folders?: boolean }; output: { ok: boolean; reason?: string } }
     'repo.fetch': { input: { root: string; id?: string }; output: ActionResult }
     'push.check': { input: { root: string }; output: { ok: true; plan: PushPlan } | { ok: false; reason: string } }
     'push.run': { input: { root: string; push: PushRequest; id?: string }; output: PushResult }

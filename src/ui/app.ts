@@ -8,7 +8,7 @@ import { dirPaths, renderFileTree } from './filetree.ts'
 import { renderBranches } from './branches.ts'
 import { renderCommitList, renderPlaceholder } from './details.ts'
 import { askCheckout, askName, askPatch, askRebasePlan, askReset, busy, confirm, dialog, editMessage, forcePushWarning, overwrittenWarning, pushDialog, pushedWarning } from './dialogs.ts'
-import { append, h, icon } from './dom.ts'
+import { append, h, icon, setAction } from './dom.ts'
 import { createFilterBar } from './filters.ts'
 import { KEYS, withKey, type KeyScope } from './keys.ts'
 import { branchFilter, reachableFrom, refLabels, relativeDate, fullDate, shortHash } from './format.ts'
@@ -29,6 +29,8 @@ interface Prefs {
   matchCase: boolean
   sections: SectionPrefs
   collapsed: string[]
+  /** The sections that show their files in folders. */
+  folders: { files: boolean; changes: boolean }
   /** Workspace picked by the user, keyed by the ids of the same-named workspaces it was picked among. */
   picked: Record<string, string>
 }
@@ -45,6 +47,7 @@ const prefs: Prefs = {
   regex: stored?.regex === true,
   matchCase: stored?.matchCase === true,
   collapsed: Array.isArray(stored?.collapsed) ? stored.collapsed.filter((id: unknown) => typeof id === 'string') : ['tags'],
+  folders: { files: stored?.folders?.files !== false, changes: stored?.folders?.changes === true },
   picked: stored?.picked && typeof stored.picked === 'object' && !Array.isArray(stored.picked) ? stored.picked : {},
   sections: normalizeSections(stored?.sections)
 }
@@ -178,12 +181,18 @@ const wholeButton = h('button', {
 // Above the tree, not in its body: renderFileTree replaces the body's children with the tree.
 const newCommits = h('div', { class: 'banner info review-new', role: 'status' })
 filesSection.body.before(newCommits)
-filesSection.header.append(
-  wholeButton,
-  discussionsButton,
-  h('button', { class: 'tool', title: withKey(t('expandAll'), 'folders'), 'aria-label': t('expandAll'), onclick: () => setAllFolders(true) }, icon('expandAll')),
-  h('button', { class: 'tool', title: withKey(t('collapseAll'), 'folders'), 'aria-label': t('collapseAll'), onclick: () => setAllFolders(false) }, icon('collapseAll'))
-)
+const foldButton = h('button', { class: 'tool', onclick: () => setAllFolders() })
+const foldersButton = h('button', {
+  class: 'tool', onclick: () => {
+    prefs.folders.files = !prefs.folders.files
+    savePrefs()
+    syncFolderButtons()
+    if (!selectionFiles.length) return
+    drawFiles()
+    filesPane.querySelector('.ft-row.current')?.scrollIntoView({ block: 'nearest' })
+  }
+})
+filesSection.header.append(wholeButton, discussionsButton, foldButton, foldersButton)
 renderFilesNote(t('filesPlaceholder'))
 const detailsPane = column.section('details').body
 const changes = mountChanges(column.section('changes'), {
@@ -191,7 +200,12 @@ const changes = mountChanges(column.section('changes'), {
   folded: () => activeSections().collapsed.changes,
   run: (button, call, show) => networkRun(button, call, show),
   report: (root, result) => showNetworkResult(root, result),
-  open: (root, path) => void openTab(() => api.changesOpen(root, path))
+  open: (root, path) => void openTab(() => api.changesOpen(root, path, prefs.folders.changes)),
+  folders: () => prefs.folders.changes,
+  setFolders: (on) => {
+    prefs.folders.changes = on
+    savePrefs()
+  }
 })
 
 app.append(toolbar, banner, column.element)
@@ -1431,6 +1445,7 @@ let filesToken = 0
 /** The selection's files as they load: 0 waits for them. */
 let filesLoad: Promise<unknown> = Promise.resolve()
 const openFolders = new Set<string>()
+syncFolderButtons()
 // The log can save its selection before the files or review discussions finish restoring.
 let filesRestore: PanelView | undefined
 
@@ -1463,6 +1478,20 @@ function restoreFileScroll(scroll = 0): void {
   if (!fileQuery.text) filesPane.firstElementChild?.scrollTo(0, scroll)
 }
 
+/** Whether every folder shown in Files is open: the button then folds them, else it opens them all. */
+function foldersOpen(): boolean {
+  const folders = fileSearchResults?.expanded ?? openFolders
+  return dirPaths(fileSearchResults?.tree ?? fileTree).every((path) => folders.has(path))
+}
+
+function syncFolderButtons(): void {
+  const { files } = prefs.folders
+  const fold = foldersOpen() ? 'collapseAll' : 'expandAll'
+  foldButton.hidden = !files
+  setAction(foldButton, fold, t(fold), withKey(t(fold), 'folders'))
+  setAction(foldersButton, files ? 'list' : 'folders', t(files ? 'foldersHide' : 'foldersShow'))
+}
+
 function renderFilesNote(text: string): void {
   filesPane.replaceChildren(h('div', { class: 'sec-note' }, text))
 }
@@ -1484,7 +1513,9 @@ function drawFiles(): void {
   }
   const tree = fileSearchResults?.tree ?? fileTree
   if (text && !tree.length) return renderFilesNote(t('fileSearchEmpty'))
+  syncFolderButtons()
   renderFileTree(filesPane, tree, {
+    flat: !prefs.folders.files,
     expanded: fileSearchResults?.expanded ?? openFolders,
     current: currentFile,
     review: reviewing,
@@ -1651,11 +1682,13 @@ async function loadReviewFiles(refreshTab = true): Promise<void> {
   }
 }
 
-function setAllFolders(open?: boolean): void {
+/** Opens all folders of Files, or folds them when all are open. */
+function setAllFolders(): void {
   if (!fileTree.length || (fileQuery.text && !fileSearchResults)) return
+  if (!prefs.folders.files) return showNotice(t('foldersNone'))
   const paths = dirPaths(fileSearchResults?.tree ?? fileTree)
   const folders = fileSearchResults?.expanded ?? openFolders
-  open ??= !paths.every((path) => folders.has(path))
+  const open = !foldersOpen()
   folders.clear()
   if (open) for (const path of paths) folders.add(path)
   drawFiles()

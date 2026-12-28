@@ -44,6 +44,27 @@ test('an uncommitted file opens in the Diff tab against the working copy, and a 
   assert.deepEqual(worker.refusals, [])
 })
 
+test('with folders shown, the Diff tab goes through the files in the order of their tree, also after a new worker', async () => {
+  const root = fixture()
+  write(root, 'one.txt', 'edited')
+  mkdirSync(join(root, 'src/deep'), { recursive: true })
+  for (const path of ['a.txt', 'src/z.txt', 'src/deep/b.txt']) write(root, path, 'new')
+  const h = host(root)
+  let worker = await mountWorker(main, { host: h })
+  const shown = async () => {
+    const { files, index } = (await worker.request('diff.state', { root })) as DiffTabState
+    return [index, ...files.map((file) => file.path)]
+  }
+  await worker.request('changes.open', { root, path: 'src/z.txt' })
+  assert.deepEqual(await shown(), [3, 'one.txt', 'a.txt', 'src/deep/b.txt', 'src/z.txt'])
+  await worker.request('changes.open', { root, path: 'src/z.txt', folders: true })
+  assert.deepEqual(await shown(), [1, 'src/deep/b.txt', 'src/z.txt', 'a.txt', 'one.txt'])
+  await worker.request('diff.index', { root, index: 2 })
+  await worker.deactivate()
+  worker = await mountWorker(main, { host: h })
+  assert.deepEqual(await shown(), [2, 'src/deep/b.txt', 'src/z.txt', 'a.txt', 'one.txt'])
+})
+
 test('the Diff tab follows the list: a committed file gives its place to the next, and no file says so', async () => {
   const root = fixture()
   for (const name of ['one', 'two', 'three']) write(root, `${name}.txt`, 'edited')

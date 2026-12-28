@@ -40,7 +40,8 @@ export function mountTree(container: HTMLElement, rows: HTMLElement[], depths: n
     onfocusin: (event: FocusEvent) => tabStop(event.target ?? undefined),
     onkeydown: (event: KeyboardEvent) => {
       const i = rows.indexOf(event.target as HTMLElement)
-      if (i < 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+      // Prevented: the row has a use of its own for the key, as Space for its checkbox.
+      if (i < 0 || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
       const expanded = rows[i].getAttribute('aria-expanded') // null on a leaf
       if (event.key === 'Enter' || (event.key === ' ' && expanded) || (event.key === 'ArrowRight' && expanded === 'false') || (event.key === 'ArrowLeft' && expanded === 'true')) rows[i].click()
       else if (event.key === 'ArrowDown' || (event.key === 'ArrowRight' && expanded === 'true')) rows[i + 1]?.focus()
@@ -59,6 +60,14 @@ export function mountTree(container: HTMLElement, rows: HTMLElement[], depths: n
   tree.scrollTop = top
   // The same row keeps the place the user scrolled to (a redraw can come from outside, as notes.changed); a new heir is shown.
   heir?.focus({ preventScroll: heir === kept })
+}
+
+/** Makes `button` show what a click on it does now, for one button that does two opposite things in turn. */
+export function setAction(button: HTMLElement, name: keyof typeof ICONS, label: string, tip = label): void {
+  if (button.title === tip) return
+  button.title = tip
+  button.setAttribute('aria-label', label)
+  button.replaceChildren(icon(name))
 }
 
 /** An inline SVG icon from the set below; decorative, its button or text carries the meaning. Its size comes from CSS. */
@@ -92,6 +101,8 @@ export const ICONS = {
   chevronRight: '<path d="m9 18 6-6-6-6"/>', // chevron-right
   expandAll: '<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>', // chevrons-up-down
   collapseAll: '<path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/>', // chevrons-down-up
+  folders: '<path d="M20 10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2.5a1 1 0 0 1-.8-.4l-.9-1.2A1 1 0 0 0 15 3h-2a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z"/><path d="M20 21a1 1 0 0 0 1-1v-3a1 1 0 0 0-1-1h-2.9a1 1 0 0 1-.88-.55l-.42-.85a1 1 0 0 0-.92-.6H13a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z"/><path d="M3 5a2 2 0 0 0 2 2h3"/><path d="M3 3v13a2 2 0 0 0 2 2h3"/>', // folder-tree
+  list: '<path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/>', // list
   close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>', // x
   up: '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>', // arrow-up
   down: '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>', // arrow-down

@@ -59,8 +59,10 @@ interface SavedReviewTarget extends ReviewTarget {
   from: string
   open: string
 }
+/** `folders`: the panel showed the files in their folders, and the tab goes through them in that order. */
+interface WorkingTarget { path: string; index: number; open: string; folders?: true }
 /** The uncommitted file the Diff tab shows, until another opening: null, none; absent, not read from the storage yet. */
-const workingTabs = new Map<string, { path: string; index: number; open: string } | null>()
+const workingTabs = new Map<string, WorkingTarget | null>()
 const workingKey = (root: string) => 'working:' + diffKey(root)
 const reviewTabs = new Map<string, { state: DiffTabState; target: SavedReviewTarget }>()
 const reviewJobs = new Map<string, Promise<unknown>>()
@@ -437,7 +439,7 @@ async function keepReviewTarget(root: string, target: SavedReviewTarget): Promis
 }
 
 /** Keeps what `workingTabs` says of `root` for the next worker. */
-async function setWorking(root: string, target: { path: string; index: number; open: string } | null): Promise<void> {
+async function setWorking(root: string, target: WorkingTarget | null): Promise<void> {
   const before = workingTabs.get(root)
   workingTabs.set(root, target)
   if (!target && before === null) return
@@ -449,13 +451,15 @@ async function setWorking(root: string, target: { path: string; index: number; o
   }
 }
 
+const listed = <T extends { path: string }>(files: T[], folders?: boolean): T[] => (folders ? orderedFiles(buildFileTree(files)) : files)
+
 /** The uncommitted files as the Diff tab takes them, on the one it was on; when that one is gone, on the one now in its place. Null: the tab shows something else. */
 async function workingDiff(root: unknown): Promise<DiffTabState | null> {
   if (typeof root !== 'string') return null
   let target = workingTabs.get(root)
   if (target === undefined) {
     const kept = (await orcaApi.storage.get(workingKey(root))) as any
-    target = kept?.root === root && typeof kept.path === 'string' && Number.isInteger(kept.index) && typeof kept.open === 'string' ? { path: kept.path, index: kept.index, open: kept.open } : null
+    target = kept?.root === root && typeof kept.path === 'string' && Number.isInteger(kept.index) && typeof kept.open === 'string' ? { path: kept.path, index: kept.index, open: kept.open, ...(kept.folders === true ? { folders: true } : {}) } : null
     // An opening while the storage answered stays.
     if (workingTabs.has(root)) target = workingTabs.get(root)!
     else workingTabs.set(root, target)
@@ -464,7 +468,7 @@ async function workingDiff(root: unknown): Promise<DiffTabState | null> {
   const git = await gitFor(root)
   const changes = await readChanges(git)
   const from = changes.head ?? (await emptyTree(git))
-  const files = changes.files.map(({ status, path, oldPath }): SelectionFile => ({ status: status === '?' ? 'A' : status, path, ...(oldPath ? { oldPath } : {}), from: status === '?' ? null : from, to: WORKTREE }))
+  const files = listed(changes.files, target.folders).map(({ status, path, oldPath }): SelectionFile => ({ status: status === '?' ? 'A' : status, path, ...(oldPath ? { oldPath } : {}), from: status === '?' ? null : from, to: WORKTREE }))
   // What the notes of the tab go by; before the first commit there is no version to write one against.
   const review = changes.head ? { branch: await branchName(git, changes.head), head: changes.head } : {}
   if (!files.length) return { root, working: true, ...review, files, index: 0, open: target.open, reason: t('changesNone') }
@@ -681,15 +685,15 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
   })
 
-  handle('changes.open', ({ root, path }) => inDiffOrder(root, async () => {
+  handle('changes.open', ({ root, path, folders }) => inDiffOrder(root, async () => {
     const { files } = await readChanges(await gitFor(root))
-    const index = files.findIndex((file) => file.path === path)
+    const index = listed(files, folders === true).findIndex((file) => file.path === path)
     if (index < 0) return { ok: false, reason: t('changesGone') }
     const tab = await diffTab(root)
     if ('reason' in tab) return { ok: false, reason: tab.reason }
     const previous = workingTabs.get(root) ?? null
     // Set first: a tab that opens for it reads its state at once.
-    await setWorking(root, { path, index, open: randomBytes(6).toString('hex') })
+    await setWorking(root, { path, index, open: randomBytes(6).toString('hex'), ...(folders === true ? { folders } : {}) })
     try {
       await orca.host.call('editor.open', tab)
     } catch (error) {
@@ -805,7 +809,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (working) {
       const path = typeof shown === 'string' ? shown : working.files[index]?.path
       if ((open && open !== working.open) || !Number.isInteger(index) || path === undefined) return { ok: false }
-      await setWorking(root, { path, index, open: working.open })
+      await setWorking(root, { ...workingTabs.get(root), path, index, open: working.open })
       orca.panels.post('diff.current', { root, path, working: true })
       return { ok: true }
     }

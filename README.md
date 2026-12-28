@@ -40,7 +40,9 @@ right-click menu to rewrite history. The interface follows Orca's language (Engl
 - **Changes**: the files changed since the last commit, one row each: a checkbox, the status letter (`?` for a new file), the name
   and its folder; conflicts first, new files last. The checkbox says what is in the index: a tick, all changes of the file; a dash,
   a part of them (staged in a terminal, or the file was edited after it was ticked); empty, nothing. A click on it puts all of the
-  file in, or takes it out; the file itself is never touched. **All files** does it for the whole list. A click on a row (Enter)
+  file in, or takes it out; the file itself is never touched. **All files** does it for the whole list. The button at the right of the
+  header shows the files in their folders, or in one list again: a folder has a checkbox for all of its files, and the panel remembers
+  the choice and the folders you folded. A click on a row (Enter)
   opens the file in the Diff tab: all its changes, the last commit against the working copy, with the other files one arrow away;
   Space ticks the row under the cursor. Review notes work there as in a review, with the review off too (see Review notes); a row counts the threads not resolved in its file. A file with a merge conflict has no
   checkbox: resolve it and `git add` it. A repository inside this one (an agent's worktree, say) is not listed.
@@ -74,7 +76,9 @@ right-click menu to rewrite history. The interface follows Orca's language (Engl
   delete (local only; an unmerged branch asks first), merge into the current branch and rebase the
   current branch onto it. The keys of the Files tree below work here too; Enter filters by the branch.
 - **Files of the selection**: the changed files of all selected commits as a folder tree with status
-  letters (added, modified, deleted, renamed), path search, and expand/collapse all. For each file the diff runs from its
+  letters (added, modified, deleted, renamed) and path search. One button in the header folds all folders, or
+  opens them when some are folded (`Shift+E`); the one next to it hides the folders: the files then stand in one list, in the same
+  order, each with its folder after the name. For each file the diff runs from its
   state before the earliest selected commit that touched it to its state after the latest one, so a
   selection across a merge works too. A click (or Enter) opens the file's diff in the Diff tab.
   Tree keys (here and in the branch tree): ↑ / ↓ move between rows, → opens a folder or steps into it,

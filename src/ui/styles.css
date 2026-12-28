@@ -634,7 +634,7 @@ input[type='radio'] {
 }
 
 /* The folder gives way first. */
-.ch-row .dir {
+.ft-row .dir {
   flex: 0 1000 auto;
   min-width: 0;
   overflow: hidden;

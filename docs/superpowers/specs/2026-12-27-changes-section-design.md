@@ -35,7 +35,7 @@ The source of the mockups: [changes-mockup.html](changes-mockup.html).
 resizes as the others do. Its header says "2 of 5 in the index". Without changes it says so in one line and shows no form.
 
 **List.** One row per file: checkbox, status letter, icon, name, folder. Tracked files first, then new ones (`?`), each by path.
-A file renamed in the index is one row with its old path in the tooltip. A first row, "All files", has the checkbox of the whole list.
+A file renamed in the index is one row with its old path in the tooltip. A first row, "All files", has the checkbox of the whole list. Since 2026-12-28 a button in the header shows the files in their folders (off by default), each folder with a checkbox for the files shown in it: they go to git by their exact paths, so a file that came since the list was read stays out. The Diff tab then goes through them in the order of the tree.
 
 | Checkbox | Means | A click |
 |---|---|---|

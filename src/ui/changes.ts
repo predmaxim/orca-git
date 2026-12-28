@@ -1,10 +1,12 @@
 // The Changes section: the uncommitted files with a checkbox each, and the form that commits what is in the index.
 import type { ActionResult, ChangedFile, ChangesResult } from '../shared/protocol.ts'
+import { buildFileTree, orderedFiles, type FileNode } from '../shared/filetree.ts'
 import { t } from '../shared/i18n.ts'
 import { api, errorMessage } from './api.ts'
 import { boxOf, commitMessage, indexMoves, indexOf, known, type Index, type IndexMoves } from './changesmodel.ts'
-import { h, icon, mountTree } from './dom.ts'
-import { fileIcon } from './fileicons.ts'
+import { h, icon, mountTree, setAction } from './dom.ts'
+import { fileIcon, folderIcon } from './fileicons.ts'
+import { folderOf } from './filetree.ts'
 import { statusName } from './format.ts'
 import type { Section } from './sections.ts'
 
@@ -17,6 +19,9 @@ export interface ChangesHost {
   /** Says in the panel's banner how a commit in `root` ended. */
   report(root: string, result: ActionResult): void
   open(root: string, path: string): void
+  /** Whether the files stand in their folders, as the user left it. */
+  folders(): boolean
+  setFolders(on: boolean): void
 }
 
 export interface ChangesView {
@@ -36,6 +41,16 @@ export interface ChangesView {
 
 interface Draft { title: string; body: string }
 const draftKey = (root: string) => `git-log.commit.${root}`
+const foldedKey = (root: string) => `git-log.changes-folded.${root}`
+
+/** What localStorage keeps under `key` as JSON; null when nothing or not JSON. */
+function readJson(key: string): unknown {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? 'null')
+  } catch {
+    return null
+  }
+}
 
 export function mountChanges(section: Section, host: ChangesHost): ChangesView {
   let root: string | null = null
@@ -45,6 +60,8 @@ export function mountChanges(section: Section, host: ChangesHost): ChangesView {
   /** What another hand did to the index while the form has text. */
   let moves: IndexMoves | null = null
   let currentPath: string | null = null
+  /** Paths of the folders the user has folded. */
+  let foldedDirs = new Set<string>()
   let stale = false
   /** Threads not resolved, by the path of their file. */
   let threads: Record<string, number> = {}
@@ -70,6 +87,14 @@ export function mountChanges(section: Section, host: ChangesHost): ChangesView {
     void commit()
   } }, title, body, notice, error, h('div', { class: 'ch-foot' }, count, commitButton))
   section.body.append(files, form)
+  const foldersButton = h('button', {
+    class: 'tool', onclick: () => {
+      host.setFolders(!host.folders())
+      draw()
+      files.querySelector('.current')?.scrollIntoView({ block: 'nearest' })
+    }
+  })
+  section.header.append(foldersButton)
 
   const written = () => Boolean(title.value.trim() || body.value.trim())
 
@@ -98,12 +123,9 @@ export function mountChanges(section: Section, host: ChangesHost): ChangesView {
     base = null
     currentPath = null
     threads = {}
-    let draft: Partial<Draft> = {}
-    try {
-      draft = JSON.parse((next && localStorage.getItem(draftKey(next))) || '{}')
-    } catch {
-      // Not ours: an empty form.
-    }
+    const draft = (next && readJson(draftKey(next))) as Partial<Draft> | null
+    const kept = next && readJson(foldedKey(next))
+    foldedDirs = new Set(Array.isArray(kept) ? kept : [])
     title.value = typeof draft?.title === 'string' ? draft.title : ''
     body.value = typeof draft?.body === 'string' ? draft.body : ''
     error.textContent = ''
@@ -127,7 +149,8 @@ export function mountChanges(section: Section, host: ChangesHost): ChangesView {
   /** The form and the header, from the state. */
   function sync(): void {
     section.setSummary(list?.total ? t('changesSummary', { staged: list.staged, total: list.total }) : '')
-    form.hidden = !list?.total
+    form.hidden = foldersButton.hidden = !list?.total
+    setAction(foldersButton, host.folders() ? 'list' : 'folders', t(host.folders() ? 'foldersHide' : 'foldersShow'))
     // What is typed now would go with the text of the commit under way.
     title.readOnly = body.readOnly = busy()
     section.setSlim(!list?.total)
@@ -171,14 +194,14 @@ export function mountChanges(section: Section, host: ChangesHost): ChangesView {
     else draw()
   }
 
-  function box(state: 'on' | 'part' | 'off', name: { put: string; take: string; part: string }, file: ChangedFile | null): HTMLInputElement {
+  function box(state: 'on' | 'part' | 'off', name: { put: string; take: string; part: string }, of: ChangedFile[] | null): HTMLInputElement {
     const label = state === 'on' ? name.take : state === 'part' ? name.part : name.put
     const input = h('input', { type: 'checkbox', tabIndex: -1, title: label, 'aria-label': label, checked: state === 'on', onclick: (event: Event) => {
       event.stopPropagation()
       // The box shows what the index holds: it changes with the list that comes back.
       event.preventDefault()
       input.classList.add('ch-busy')
-      tick(file, state !== 'on')
+      tick(of, state !== 'on')
     } })
     input.indeterminate = state === 'part'
     return input
@@ -196,15 +219,44 @@ export function mountChanges(section: Section, host: ChangesHost): ChangesView {
     }, input ?? h('span', { class: 'ch-nobox' }), ...parts)
   }
 
+  const namesOf = (path: string) => ({ put: t('changesPut', { path }), take: t('changesTake', { path }), part: t('changesPartTip', { path }) })
+
+  function toggleDir(path: string): void {
+    if (!foldedDirs.delete(path)) foldedDirs.add(path)
+    keepFolded()
+    draw()
+  }
+
+  function keepFolded(): void {
+    if (!root) return
+    try {
+      localStorage.setItem(foldedKey(root), JSON.stringify([...foldedDirs]))
+    } catch {
+      // A refused localStorage only costs the folded folders after the panel closes.
+    }
+  }
+
+  function dirRow(node: Extract<FileNode<ChangedFile>, { kind: 'dir' }>): HTMLElement {
+    const inside = orderedFiles(node.children)
+    const open = !foldedDirs.has(node.path)
+    const el = row(
+      `/${node.path}`, 'ft-dir', inside.some((file) => file.staged !== 'conflict') ? box(boxOf(inside), namesOf(`${node.path}/`), inside) : null, () => toggleDir(node.path), '',
+      icon(open ? 'chevronDown' : 'chevronRight'),
+      folderIcon(),
+      h('span', { class: 'name' }, node.name),
+      h('span', { class: 'ft-count' }, String(node.count))
+    )
+    el.setAttribute('aria-expanded', String(open))
+    return el
+  }
+
   const fileRow = (file: ChangedFile): HTMLElement => {
     const { path } = file
-    const slash = path.lastIndexOf('/') + 1
     const conflict = file.staged === 'conflict'
-    const names = { put: t('changesPut', { path }), take: t('changesTake', { path }), part: t('changesPartTip', { path }) }
     return row(
       `/${path}`,
       `st-${file.status === '?' ? 'N' : file.status}${currentPath === path ? ' current' : ''}`,
-      conflict ? null : box(boxOf([file]), names, file),
+      conflict ? null : box(boxOf([file]), namesOf(path), [file]),
       () => {
         current(path)
         if (root) host.open(root, path)
@@ -212,8 +264,8 @@ export function mountChanges(section: Section, host: ChangesHost): ChangesView {
       conflict ? t('changesConflictTip') : `${statusName(file.status) ?? file.status}: ${file.oldPath ? `${file.oldPath} → ` : ''}${path}`,
       h('span', { class: 'status-letter' }, file.status),
       fileIcon(path),
-      h('span', { class: 'name' }, path.slice(slash)),
-      h('span', { class: 'dir' }, h('bdi', { dir: 'ltr' }, path.slice(0, Math.max(0, slash - 1)))),
+      h('span', { class: 'name' }, path.slice(path.lastIndexOf('/') + 1)),
+      host.folders() ? '' : folderOf(path),
       threads[path] ? h('span', { class: 'ft-count ft-notes', title: `${t('notesButton')}: ${threads[path]}` }, icon('note'), String(threads[path])) : ''
     )
   }
@@ -225,21 +277,36 @@ export function mountChanges(section: Section, host: ChangesHost): ChangesView {
     const names = { put: t('changesPutAll'), take: t('changesTakeAll'), part: t('changesPutAll') }
     const state = list.total > list.files.length ? (list.staged ? 'part' : 'off') : boxOf(list.files)
     const all = list.files.some((file) => file.staged !== 'conflict') ? [row('', 'ch-all', box(state, names, null), null, '', t('changesAll'))] : []
-    const rows = [...all, ...list.files.map(fileRow)]
-    mountTree(files, rows, rows.map(() => 0), 'ft')
+    const rows = [...all]
+    const depths = rows.map(() => 0)
+    const add = (el: HTMLElement, depth: number) => {
+      el.style.paddingLeft = `${6 + depth * 14}px`
+      rows.push(el)
+      depths.push(depth)
+    }
+    const walk = (nodes: FileNode<ChangedFile>[], depth: number): void => {
+      for (const node of nodes) {
+        add(node.kind === 'dir' ? dirRow(node) : fileRow(node.file), depth)
+        if (node.kind === 'dir' && !foldedDirs.has(node.path)) walk(node.children, depth + 1)
+      }
+    }
+    if (host.folders()) walk(buildFileTree(list.files), 0)
+    else for (const file of list.files) add(fileRow(file), 0)
+    mountTree(files, rows, depths, 'ft')
     if (list.total > list.files.length) files.append(h('div', { class: 'sec-note' }, t('changesMore', { count: list.total - list.files.length })))
   }
 
-  /** `file` null: all of them. */
-  function tick(file: ChangedFile | null, on: boolean): void {
+  /** `of` null: all of them. */
+  function tick(of: ChangedFile[] | null, on: boolean): void {
     const at = root
     if (!at) return
-    const own = file && [file.path, ...(file.oldPath ? [file.oldPath] : [])]
+    const paths = of && of.filter((file) => file.staged !== 'conflict').map((file) => file.path)
+    const own = of && of.flatMap((file) => [file.path, ...(file.oldPath ? [file.oldPath] : [])])
     ticks = ticks.then(async () => {
       // A read under way is of the index before the tick.
       ++reads
       try {
-        const result = await api.changesStage(at, file && [file.path], on)
+        const result = await api.changesStage(at, paths, on)
         if (at !== root) return
         error.textContent = result.ok ? '' : result.message
         if (result.changes) return show(result.changes, own)
@@ -340,7 +407,14 @@ export function mountChanges(section: Section, host: ChangesHost): ChangesView {
   function current(path: string | null): void {
     if (path === currentPath) return
     currentPath = path
-    for (const el of Array.from(files.querySelectorAll<HTMLElement>('.ch-row'))) el.classList.toggle('current', path !== null && el.dataset.key === `/${path}`)
+    // Its folders open for it, as in Files.
+    const closed = path !== null && host.folders() ? [...foldedDirs].filter((dir) => path.startsWith(`${dir}/`)) : []
+    if (closed.length && list?.files.some((file) => file.path === path)) {
+      for (const dir of closed) foldedDirs.delete(dir)
+      keepFolded()
+      draw()
+    }
+    for (const el of Array.from(files.querySelectorAll<HTMLElement>('.ch-row:not(.ft-dir)'))) el.classList.toggle('current', path !== null && el.dataset.key === `/${path}`)
     files.querySelector('.current')?.scrollIntoView({ block: 'nearest' })
   }
 
