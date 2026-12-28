@@ -24,7 +24,7 @@ right-click menu to rewrite history. The interface follows Orca's language (Engl
 
 ![Review of a branch: its files with their notes in the sidebar, a note with the agent's answer in the Diff tab](images/review-dark.png)
 
-![Changes section: ticked files, a commit title and description, and a note on the working copy](images/changes-dark.png)
+![Changes section: ticked files in their folders, a commit title and description, and a note on the working copy](images/changes-dark.png)
 
 ![Diff tab: a side-by-side diff of a TypeScript file with syntax highlighting](images/diff-dark.png)
 
