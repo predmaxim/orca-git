@@ -26,7 +26,7 @@ A plugin's diff viewer keeps one tab per repository and steps through the change
 - Titles are kept per tab in memory, so a background tab keeps its name although its frame is unloaded, and two panes on one file have their own. Closing the tab drops the title.
 - One line of plain text: line breaks become spaces, control, bidi and zero-width characters go, and it is cut at 120 characters.
 
-Mechanism: the title is a frame event like `editor.viewState`. The newest-wins lane that views had is now shared by both, and the frame's shell sends at most ten titles a second, the newest last: titles share a desktop frame's send budget (600 messages in 10 seconds) with edits, save acknowledgments and pongs, and must not use it up.
+Mechanism: the title is a frame event like `editor.viewState`. The newest-wins lane that views had is now shared by both. In a desktop frame, titles have a send window of their own in the preload, so they never use up the one (600 messages in 10 seconds) that edits, save acknowledgments and pongs need. The frame's shell sends one title per task, the newest, and keeps none waiting, so a tab switch loses none.
 
 ## Why
 
@@ -41,18 +41,18 @@ Mechanism: the title is a frame event like `editor.viewState`. The newest-wins l
 
 Linux (Wayland), dev build with a hidden window, driven over CDP with a demo plugin that shows one line of a file per page:
 
-- next page, `null`, blank title, 700 titles in a row and 200 over three seconds (the last one shows), a title with a line break, U+202E and U+200B, a title cut inside an emoji, a number (throws)
-- another tab in front and back, Source, Changes (straight from the editor too), hover card, Rename, plugin off and on, close and open again, a tab closed while a title waits, a title of joiners only, an editor that stops responding, a bytes editor replaced by the size notice and back, a CSV that grew into Orca's paged viewer, the same file in two panes
+- next page, `null`, blank title, 1,000 titles in 1,000 separate messages (the last one shows within a second, and an edit right after them is accepted), a reset right before a tab switch, a title with a line break, U+202E and U+200B, a title cut inside an emoji, a number (throws)
+- another tab in front and back, Source, Changes (straight from the editor too), hover card, Rename, plugin off and on, close and open again, a tab closed while a title waits, a title of joiners only, an editor that stops responding, a bytes editor replaced by the size notice and back, a CSV that grew into Orca's paged viewer, a switch to another plugin's editor that sets no title and back, the same file in two panes
 
 The drag preview, macOS, Windows and SSH were not tested.
 
 - [x] I manually tested these changes locally
-- [x] No new test files, or each one names the costly regression it catches
+- [x] No new test files, or each one names the costly regression it catches (one case added to `plugin-frame-guest.test.ts`: a flood of titles must not make the preload refuse an edit or a save reply, which could lose a draft)
 - [x] Every added test fails without this change and avoids the test anti-patterns
 
 ## Performance
 
-None, because a title is stored only when a plugin posts one, at most ten times a second per editor, and only the tab it names re-renders.
+None, because a title is stored only when a plugin posts one, at most 20 times a second per editor, and only the tab it names re-renders.
 
 ## Risk
 
