@@ -22,7 +22,7 @@ A plugin's diff viewer keeps one tab per repository and steps through the change
 
 - `orca.document.setTitle(title: string | null)` for custom editors. `null` goes back to the file's name.
 - The tab's label, its hover card's heading and the drag preview show the title. The hover card still shows the file's path, the header the full path, and Rename edits the file's name.
-- The title shows only while the tab shows that editor: Source, Changes, a disabled plugin and an editor that stopped responding bring the file's name back.
+- The title shows only while the tab shows that editor: Source, Changes, a disabled plugin and any notice Orca shows in the editor's place (it stopped responding, the file is too large or cannot be read) bring the file's name back.
 - Titles are kept per tab in memory, so a background tab keeps its name although its frame is unloaded, and two panes on one file have their own. Closing the tab drops the title.
 - One line of plain text: line breaks become spaces, control, bidi and zero-width characters go, and it is cut at 120 characters.
 
@@ -42,7 +42,7 @@ Mechanism: the title is a frame event like `editor.viewState`. The newest-wins l
 Linux (Wayland), dev build with a hidden window, driven over CDP with a demo plugin that shows one line of a file per page:
 
 - next page, `null`, blank title, 500 titles in a row (the last one shows), a title with a line break, U+202E and U+200B, a title cut inside an emoji, a number (throws)
-- another tab in front and back, Source, Changes (straight from the editor too), hover card, Rename, plugin off and on, close and open again, a tab closed while a title waits, a title of joiners only, an editor that stops responding, the same file in two panes
+- another tab in front and back, Source, Changes (straight from the editor too), hover card, Rename, plugin off and on, close and open again, a tab closed while a title waits, a title of joiners only, an editor that stops responding, a bytes editor replaced by the size notice and back, the same file in two panes
 
 The drag preview, macOS, Windows and SSH were not tested.
 
@@ -82,6 +82,7 @@ Summary from the coding agent:
 ## Notes
 
 - The tab search still lists the tab by its file's name.
+- A desktop frame's preload lets 600 messages of any kind through in 10 seconds. Past that a title is dropped, as a view is today; the next one after the pause shows. The guide says so.
 - `resources/plugins/declarative/orca-runtime.mjs` changed only because the generator rewrote it: the copy on `main` was out of date.
 
 ## Checklist
