@@ -1,20 +1,20 @@
 // The files changed by a commit selection as a folder tree, in the order the panel draws it. Shared: the worker opens the Diff tab in the same order.
 import type { SelectionFile } from './protocol.ts'
 
-export type FileNode =
-  | { kind: 'dir'; name: string; path: string; count: number; children: FileNode[] }
-  | { kind: 'file'; name: string; file: SelectionFile }
+export type FileNode<T = SelectionFile> =
+  | { kind: 'dir'; name: string; path: string; count: number; children: FileNode<T>[] }
+  | { kind: 'file'; name: string; file: T }
 
-interface Folder {
-  dirs: Map<string, Folder>
-  files: SelectionFile[]
+interface Folder<T> {
+  dirs: Map<string, Folder<T>>
+  files: T[]
 }
 
-const byName = (a: FileNode, b: FileNode): number => a.name.localeCompare(b.name)
+const byName = (a: { name: string }, b: { name: string }): number => a.name.localeCompare(b.name)
 
 /** Folders first, then files, each by name; a folder whose only child is a folder merges with it (`web/app`). */
-export function buildFileTree(files: SelectionFile[]): FileNode[] {
-  const root: Folder = { dirs: new Map(), files: [] }
+export function buildFileTree<T extends { path: string }>(files: T[]): FileNode<T>[] {
+  const root: Folder<T> = { dirs: new Map(), files: [] }
   for (const file of files) {
     const parts = file.path.split('/')
     let folder = root
@@ -24,8 +24,8 @@ export function buildFileTree(files: SelectionFile[]): FileNode[] {
     }
     folder.files.push(file)
   }
-  const convert = (folder: Folder, prefix: string): FileNode[] => {
-    const dirs: FileNode[] = [...folder.dirs].map(([name, child]) => {
+  const convert = (folder: Folder<T>, prefix: string): FileNode<T>[] => {
+    const dirs: FileNode<T>[] = [...folder.dirs].map(([name, child]) => {
       let label = name
       let path = prefix + name
       let node = child
@@ -39,13 +39,13 @@ export function buildFileTree(files: SelectionFile[]): FileNode[] {
       const count = children.reduce((sum, c) => sum + (c.kind === 'dir' ? c.count : 1), 0)
       return { kind: 'dir', name: label, path, count, children }
     })
-    const leaves: FileNode[] = folder.files.map((file) => ({ kind: 'file', name: file.path.slice(file.path.lastIndexOf('/') + 1), file }))
+    const leaves: FileNode<T>[] = folder.files.map((file) => ({ kind: 'file', name: file.path.slice(file.path.lastIndexOf('/') + 1), file }))
     return [...dirs.sort(byName), ...leaves.sort(byName)]
   }
   return convert(root, '')
 }
 
 /** The files in the order the tree draws them. */
-export function orderedFiles(nodes: FileNode[]): SelectionFile[] {
+export function orderedFiles<T>(nodes: FileNode<T>[]): T[] {
   return nodes.flatMap((node) => (node.kind === 'file' ? [node.file] : orderedFiles(node.children)))
 }

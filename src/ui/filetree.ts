@@ -12,6 +12,8 @@ import { active } from './notemodel.ts'
 export interface FileTreeHost {
   /** Paths of the open folders. */
   expanded: Set<string>
+  /** The files in one list, in the order of the tree, each with its folder after the name. */
+  flat?: boolean
   /** Path of the file shown as current. */
   current: string | null
   open(file: SelectionFile): void
@@ -45,7 +47,11 @@ export function dirPaths(nodes: FileNode[]): string[] {
   return nodes.flatMap((node) => (node.kind === 'dir' ? [node.path, ...dirPaths(node.children)] : []))
 }
 
-export function renderFileTree(container: HTMLElement, nodes: FileNode[], host: FileTreeHost): void {
+/** The folder of a file, after its name in a list without folders. */
+export const folderOf = (path: string): HTMLElement => h('span', { class: 'dir' }, h('bdi', { dir: 'ltr' }, path.slice(0, Math.max(0, path.lastIndexOf('/')))))
+
+export function renderFileTree(container: HTMLElement, tree: FileNode[], host: FileTreeHost): void {
+  const nodes = host.flat ? orderedFiles(tree).map((file): FileNode => ({ kind: 'file', name: file.path.slice(file.path.lastIndexOf('/') + 1), file })) : tree
   const rows: HTMLElement[] = []
   const depths: number[] = []
   const marks: FileMark[] = []
@@ -107,6 +113,7 @@ export function renderFileTree(container: HTMLElement, nodes: FileNode[], host: 
             h('span', { class: 'status-letter' }, letter),
             fileIcon(node.name),
             h('span', { class: 'name' }, node.name),
+            host.flat && folderOf(file.path),
             unresolved > 0 && h('span', { class: 'ft-count ft-notes' }, icon('note'), String(unresolved))
           )
         )
@@ -141,11 +148,11 @@ export function renderFileTree(container: HTMLElement, nodes: FileNode[], host: 
   const focus = focusedMark(container)
   mountTree(container, rows, depths, 'ft')
   if (!marks.length) return
-  const tree = container.firstElementChild as HTMLElement
-  mountFileMarks(tree, marks, (path) => {
-    if (!tree.isConnected) return
+  const drawn = container.firstElementChild as HTMLElement
+  mountFileMarks(drawn, marks, (path) => {
+    if (!drawn.isConnected) return
     const selector = `.ft-row.file[data-key="${CSS.escape(path)}"]`
-    let row = tree.querySelector<HTMLElement>(selector)
+    let row = drawn.querySelector<HTMLElement>(selector)
     if (!row) {
       for (const dir of dirPaths(nodes)) if (path.startsWith(dir + '/')) host.expanded.add(dir)
       host.onToggle()

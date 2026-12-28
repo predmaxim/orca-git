@@ -74,6 +74,23 @@ export const timedOut = (error: unknown): boolean => (error as { code?: unknown 
 const call = (name: string, input: object, options?: { timeoutMs?: number }): Promise<any> =>
   orca.plugin.request(name, JSON.parse(JSON.stringify({ ...input, locale: orca.locale })), options)
 
+/** `items` cut into lists that each fit in one request beside `params`: Orca takes 64 KiB, its own envelope included. One item always fits. */
+function batches<T>(params: object, items: T[]): T[][] {
+  const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length + 1
+  const lists: T[][] = []
+  let room = 0
+  for (const item of items) {
+    const size = bytes(item)
+    if (!lists.length || size > room) {
+      lists.push([])
+      room = 60_000 - bytes(params)
+    }
+    lists[lists.length - 1].push(item)
+    room -= size
+  }
+  return lists
+}
+
 export const api = {
   resolve: (root?: string, workspaceId?: string): Promise<RepoResult> =>
     call('repo.resolve', root ? { root } : workspaceId ? { workspaceId } : {}),
@@ -125,9 +142,17 @@ export const api = {
   changes: (root: string): Promise<ChangesResult> => call('changes.list', { root }, LONG),
   /** Per uncommitted file with threads not resolved, how many. */
   changesNotes: (root: string): Promise<Record<string, number>> => call('changes.notes', { root }, LONG),
-  changesStage: (root: string, paths: string[] | null, on: boolean): Promise<{ ok: boolean; message: string; changes?: ChangesResult }> => call('changes.stage', { root, paths, on }, LONG),
+  /** A folder of many files goes in several requests, one after another: the first refusal ends it. */
+  async changesStage(root: string, paths: string[] | null, on: boolean): Promise<{ ok: boolean; message: string; changes?: ChangesResult }> {
+    const stage = (paths: string[] | null): Promise<{ ok: boolean; message: string; changes?: ChangesResult }> => call('changes.stage', { root, paths, on }, LONG)
+    if (!paths) return stage(null)
+    const [first, ...rest] = batches({ root, on }, paths)
+    let result = await stage(first)
+    for (const batch of rest) if (result.ok) result = await stage(batch)
+    return result
+  },
   changesCommit: (root: string, message: string, stamp: string, id: string): Promise<ActionResult & { moved?: true }> => call('changes.commit', { root, message, stamp, id }, LONG),
-  changesOpen: (root: string, path: string): Promise<{ ok: boolean; reason?: string }> => call('changes.open', { root, path }, LONG),
+  changesOpen: (root: string, path: string, folders: boolean): Promise<{ ok: boolean; reason?: string }> => call('changes.open', { root, path, folders }, LONG),
   fetch: (root: string, id: string): Promise<ActionResult> => call('repo.fetch', { root, id }, LONG),
   pushCheck: (root: string): Promise<{ ok: true; plan: PushPlan } | { ok: false; reason: string }> => call('push.check', { root }, LONG),
   push: (root: string, push: PushRequest, id: string): Promise<PushResult> => call('push.run', { root, push, id }, LONG),
@@ -145,19 +170,8 @@ export const api = {
   /** `version`: the commit a draft was typed on; a view older than it does not show it. */
   async placeDrafts(root: string, branch: string, head: string, anchors: { anchor: Omit<NoteAnchor, 'quote'>; branch?: string; version?: string }[], view?: ReviewView): Promise<{ branch?: string; at?: Omit<NoteAnchor, 'quote'>; path?: string }[]> {
     const params = { root, branch, head, view }
-    const batches: typeof anchors[] = []
-    let batch: typeof anchors = []
-    for (const d of anchors) {
-      const clean = { anchor: draftCoordinates(d.anchor), branch: d.branch, version: d.version }
-      // Leave room for the Orca request envelope. A single validated path fits even in UTF-8.
-      if (batch.length && new TextEncoder().encode(JSON.stringify({ ...params, anchors: [...batch, clean] })).length > 60_000) {
-        batches.push(batch)
-        batch = []
-      }
-      batch.push(clean)
-    }
-    if (batch.length) batches.push(batch)
-    return (await Promise.all(batches.map(anchors => call('drafts.place', { ...params, anchors }, LONG)))).flat()
+    const clean = anchors.map((d) => ({ anchor: draftCoordinates(d.anchor), branch: d.branch, version: d.version }))
+    return (await Promise.all(batches(params, clean).map(anchors => call('drafts.place', { ...params, anchors }, LONG)))).flat()
   },
   draftPaths: (root: string, branch: string, paths?: string[], images?: string[]): Promise<string[]> => call('drafts.paths', { root, branch, paths, images }),
   notes: (root: string): Promise<{ notes: ReviewNote[]; warning?: string }> => call('notes.list', { root }, LONG),

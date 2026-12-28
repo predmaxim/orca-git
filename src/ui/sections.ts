@@ -105,7 +105,8 @@ export function createColumn(ids: SectionId[], prefs: SectionPrefs, onChange: ()
     const summary = h('span', { class: 'sec-summary' })
     const header = h('div', { class: 'sec-head' }, toggle, summary)
     header.addEventListener('click', (event) => {
-      const button = (event.target as Element).closest('button')
+      // By the path of the click: a button may have changed its icon by now, and the target then stands in no button.
+      const button = event.composedPath().find((el) => el instanceof HTMLButtonElement)
       if (button && button !== toggle) return
       prefs.collapsed[id] = !prefs.collapsed[id]
       layout()

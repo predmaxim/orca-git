@@ -3,9 +3,10 @@ import { test } from 'node:test'
 
 // api.ts reads globalThis.orca when it is imported, so the stub goes first.
 const requests: { name: string; input: Record<string, unknown> }[] = []
+let stageOk = true
 ;(globalThis as unknown as { orca: unknown }).orca = {
   locale: 'en',
-  plugin: { request: async (name: string, input: Record<string, unknown>) => { requests.push({ name, input }); if (name === 'drafts.place') return (input.anchors as unknown[]).map(() => ({})); if (name === 'review.snapshot') return { hashes: [], files: [] } } }
+  plugin: { request: async (name: string, input: Record<string, unknown>) => { requests.push({ name, input }); if (name === 'drafts.place') return (input.anchors as unknown[]).map(() => ({})); if (name === 'review.snapshot') return { hashes: [], files: [] }; if (name === 'changes.stage') return { ok: stageOk } } }
 }
 const { api } = await import('./api.ts')
 
@@ -87,4 +88,19 @@ test('the review requests carry the view, a refresh to the whole branch says nul
   await api.reviewWhole('/r', 'abcdef012345')
   assert.deepEqual(requests[requests.length - 1], { name: 'review.whole', input: { root: '/r', id: 'abcdef012345', locale: 'en' } })
   for (const r of requests.slice(-9)) isJson(r.input)
+})
+
+test('a folder of many files is ticked in requests within the frame message limit, and a refusal ends them', async () => {
+  requests.length = 0
+  const paths = Array.from({ length: 2000 }, (_, i) => `src/имя/${'x'.repeat(60)}${i}.ts`)
+  await api.changesStage('/repo', paths, true)
+  assert.ok(requests.length > 1 && requests.every((r) => new TextEncoder().encode(JSON.stringify(r.input)).length < 65536))
+  assert.deepEqual(requests.flatMap((r) => r.input.paths), paths)
+  stageOk = false
+  requests.length = 0
+  assert.equal((await api.changesStage('/repo', paths, true)).ok, false)
+  assert.equal(requests.length, 1)
+  requests.length = 0
+  await api.changesStage('/repo', null, false)
+  assert.deepEqual(requests.map((r) => r.input.paths), [null])
 })
