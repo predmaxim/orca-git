@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>Пути: сейчас и три варианта</title>
+<style>
+body{margin:0;background:var(--background,#fff);color:var(--foreground,#171717);font:13px/1.45 var(--font-sans,system-ui,sans-serif)}
+h3{font-size:14px;margin:22px 0 2px}h3:first-of-type{margin-top:0}.sub{margin:0 0 8px;color:var(--muted-foreground,#666)}
+.m{--mut:#acacac;display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:10px;color:#fafafa}
+.b{background:#171717;border:1px solid #ffffff1f;border-radius:8px;padding:6px 0;min-width:0;overflow:hidden}.b.d{background:#0a0a0a;grid-column:1/-1}
+.cap{font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:#8a8a8a;padding:2px 12px 4px}
+.r{display:flex;align-items:center;gap:6px;height:24px;margin:1px 6px;padding-right:8px;border-radius:6px;white-space:nowrap}.r.on{background:#404040}
+.r svg{flex:none;width:14px;height:14px;fill:none;stroke:#acacac;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.r .fo{width:16px;height:16px;stroke:#ced0d6;stroke-width:1.6;fill:#43454a}
+.st{flex:none;width:12px;text-align:center;font-weight:600;font-size:11px}.ts{flex:none;width:14px;height:14px;border-radius:2px;background:#548af7;color:#fff;font:700 8px/17px sans-serif;text-align:right;padding-right:1px;box-sizing:border-box}
+.M{color:#70aeff}.A{color:#73bd79}.n{margin-left:auto;color:var(--mut);padding-left:8px}
+.t{min-width:0;overflow:hidden;text-overflow:ellipsis}.p{display:flex;min-width:0}.lead{flex:0 9999 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--mut)}.own{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.s{opacity:.55;margin:0 3px}.c{opacity:.6;margin:0 5px;font-size:11px}.small{font-size:12px;color:var(--mut);flex:0 1000 auto}.small .own{color:#d6d6d6}.f{flex:none}
+.half{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:3px 12px 4px;border-top:1px solid #ffffff12;margin-top:4px;font-size:11px;color:var(--mut)}.half>div{display:flex;gap:6px;min-width:0;white-space:nowrap}.half b{font-family:ui-monospace,monospace;font-weight:400;color:#fff}.half .own{color:#e0e0e0}
+</style></head><body><div id="o"></div>
+<script>
+const F=[['web/actual/api/endpoints/tracks/enums.ts','M'],['web/actual/modules/player/domain/utils/estimateDurationFromBitrate/bitrates.ts','M'],['web/actual/modules/player/domain/utils/estimateDurationFromBitrate/index.ts','A',1],['web/actual/modules/player/features/PlaylistEditor/hooks/useTrackAdded.tsx','M']]
+const sep={a:'<span class="s">/</span>',b:'<span class="c">›</span>'}
+// The label of a path: its start may shorten, its last part stays.
+const lab=(p,k,bold)=>{const a=p.split('/'),o=a.pop();if(!sep[k])return bold?`<span class="t"><span style="color:var(--mut)">${a.join('/')}/</span><b>${o}</b></span>`:`<span class="t">${p}</span>`;return `<span class="p" title="${p}">${a.length?`<span class="lead">${a.join(sep[k])}</span>${sep[k].replace('class="','style="flex:none;color:var(--mut)" class="')}`:''}<span class="own"${bold?' style="font-weight:600"':''}>${o}</span></span>`}
+const chev='<svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>',fold='<svg class="fo" viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.500 5H9l2.500 2.500h8A1.500 1.500 0 0 1 21 9v8.500a1.500 1.500 0 0 1-1.500 1.500h-15A1.500 1.500 0 0 1 3 17.500z"/></svg>'
+const file=(f,d,extra='')=>`<div class="r${f[2]?' on':''}" style="padding-left:${6+d*14}px"><span class="st ${f[1]}">${f[1]}</span><span class="ts">TS</span><span class="${extra?'f ':'t '}${f[1]}">${f[0].split('/').pop()}</span>${extra}</div>`
+const dir=(p,n,d,k)=>`<div class="r" style="padding-left:${6+d*14}px">${chev}${fold}${lab(p,k)}<span class="n">${n}</span></div>`
+function tree(k){if(k!=='c')return dir('web/actual',4,0,k)+dir('api/endpoints/tracks',1,1,k)+file(F[0],2)+dir('modules/player',3,1,k)+dir('domain/utils/estimateDurationFromBitrate',2,2,k)+file(F[1],3)+file(F[2],3)+dir('features/PlaylistEditor/hooks',1,2,k)+file(F[3],3)
+ return [['web',4,0],['actual',4,1],['api',1,2],['endpoints',1,3],['tracks',1,4],F[0],['modules',3,2],['player',3,3],['domain',2,4],['utils',2,5],['estimateDurationFromBitrate',2,6],F[1],F[2],['features',1,4],['PlaylistEditor',1,5],['hooks',1,6],F[3]].map((x,i)=>x.length===3&&typeof x[1]==='number'?dir(x[0],x[1],x[2],'c'):file(x,i===5?5:7)).join('')}
+const flat=k=>F.map(f=>{const d=f[0].slice(0,f[0].lastIndexOf('/'));return file(f,0,sep[k]?`<span class="small p">${lab(d,k).replace('class="p"','class="p" style="min-width:0"')}</span>`:`<span class="small t">${d}</span>`)}).join('')
+const head=k=>{const p=F[1][0];const h=x=>`<div><b>${x}</b>${lab(p,k)}</div>`;return `<div class="r"><span class="st M">M</span><span class="ts">TS</span>${lab(p,k,1)}</div><div class="half">${h('7c40d1ef')}${h('Рабочая копия')}</div>`}
+document.querySelector('#o').innerHTML=[['now','Сейчас','Один цвет, черта теряется, в узком месте обрезан конец.'],['a','(а) Начало серое, последнее имя яркое, черта с отступами','Рекомендую.'],['b','(б) То же, но со стрелкой ›',''],['c','(в) Каждая папка на своей строке','Список без папок и шапка диффа остаются как сейчас.']].map(([k,t,s])=>`<h3>${t}</h3><p class="sub">${s}</p><div class="m"><div class="b"><div class="cap">Дерево</div>${tree(k)}</div><div class="b"><div class="cap">Узкая панель</div>${tree(k)}</div>${k==='c'?'':`<div class="b" style="grid-column:1/-1"><div class="cap">Список без папок</div>${flat(k)}</div>`}<div class="b d"><div class="cap">Шапка диффа</div>${head(k)}</div></div>`).join('')
+window.ready=true
+</script></body></html>

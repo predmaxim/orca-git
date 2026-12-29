@@ -633,14 +633,15 @@ input[type='radio'] {
   flex: 0 1 auto;
 }
 
-/* The folder gives way first. */
+/* The folder has the room the name leaves. */
 .ft-row .dir {
-  flex: 0 1000 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: 1 1 0;
+  margin-left: 6px;
   font-size: 12px;
-  color: var(--muted-fg);
+}
+
+.ft-row .dir:last-child {
+  padding-right: 8px;
 }
 
 .ch-all {
@@ -2075,6 +2076,52 @@ input[type='radio']:focus-visible {
   min-width: 0;
 }
 
+/* A path (pathLabel in dom.ts): the last name stands out, the folders before it give way first. */
+.path-label {
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.path-lead {
+  flex: 0 1 auto;
+  /* Room for the ellipsis: a path cut short says so. */
+  min-width: 1em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.path-lead,
+.path-slash {
+  color: var(--muted-fg);
+  font-weight: 400;
+}
+
+.path-slash {
+  flex: none;
+  margin: 0 3px;
+  opacity: 0.55;
+}
+
+/* Cut only when it alone is wider than the label: shrinking along with the folders, even by a hair, would cost it its last letters. */
+.path-own {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.path-lead ~ .path-own {
+  max-width: calc(100% - 1em - 12px);
+}
+
+/* Beside something named in full strength: the folder of a listed file, the path under the header of the diff. */
+.ft-row .dir .path-own,
+.diff-rev .path-own {
+  color: color-mix(in srgb, var(--fg) 82%, transparent);
+}
+
 .ft-count {
   margin-left: auto;
   padding-right: 8px;
@@ -2250,12 +2297,6 @@ input[type='radio']:focus-visible {
   font-family: var(--font-code);
 }
 
-.diff-rev .path {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--muted-fg);
-}
-
 .diff-title {
   display: flex;
   align-items: center;
@@ -2264,22 +2305,19 @@ input[type='radio']:focus-visible {
   flex: 0 1 auto;
 }
 
-.diff-title .path {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  /* The ellipsis goes on the left; the path inside is an LTR <bdi>, so its leading dot stays first. */
-  direction: rtl;
-  text-align: left;
-}
-
-/* The folder muted, the name in bold. */
-.diff-title .path .dir {
-  color: var(--muted-fg);
-}
-
-.diff-title .path b {
+.diff-title .path-own {
   font-weight: 600;
+}
+
+/* Where a renamed file was: it gives way before the path does. */
+.diff-title .path-from {
+  flex: 0 9999 auto;
+}
+
+.diff-title .path-from .path-own,
+.diff-title .path-arrow {
+  color: var(--muted-fg);
+  font-weight: 400;
 }
 
 /* The review view the files are of, after the path: it shrinks before the path does. */
@@ -3645,14 +3683,8 @@ details[open] > .notes-group .icon {
 }
 
 .notes-where .path {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  max-width: 100%;
   font-weight: 600;
-}
-
-.notes-where .dir {
-  font-weight: 400;
-  color: var(--muted-fg);
 }
 
 .notes-empty {

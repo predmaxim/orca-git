@@ -4,7 +4,7 @@ import { buildFileTree, orderedFiles, type FileNode } from '../shared/filetree.t
 import { t } from '../shared/i18n.ts'
 import { api, errorMessage } from './api.ts'
 import { boxOf, commitMessage, indexMoves, indexOf, known, type Index, type IndexMoves } from './changesmodel.ts'
-import { h, icon, mountTree, setAction } from './dom.ts'
+import { h, icon, mountTree, pathLabel, setAction } from './dom.ts'
 import { fileIcon, folderIcon } from './fileicons.ts'
 import { folderOf } from './filetree.ts'
 import { statusName } from './format.ts'
@@ -240,10 +240,10 @@ export function mountChanges(section: Section, host: ChangesHost): ChangesView {
     const inside = orderedFiles(node.children)
     const open = !foldedDirs.has(node.path)
     const el = row(
-      `/${node.path}`, 'ft-dir', inside.some((file) => file.staged !== 'conflict') ? box(boxOf(inside), namesOf(`${node.path}/`), inside) : null, () => toggleDir(node.path), '',
+      `/${node.path}`, 'ft-dir', inside.some((file) => file.staged !== 'conflict') ? box(boxOf(inside), namesOf(`${node.path}/`), inside) : null, () => toggleDir(node.path), node.path,
       icon(open ? 'chevronDown' : 'chevronRight'),
       folderIcon(),
-      h('span', { class: 'name' }, node.name),
+      pathLabel(node.name, 'name'),
       h('span', { class: 'ft-count' }, String(node.count))
     )
     el.setAttribute('aria-expanded', String(open))

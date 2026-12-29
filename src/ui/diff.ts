@@ -1,7 +1,7 @@
 import type { DiffLine, FileDiff, NoteSide, SelectionFile, ViewRange } from '../shared/protocol.ts'
 import { api, errorMessage } from './api.ts'
 import { dialog } from './dialogs.ts'
-import { h, icon } from './dom.ts'
+import { h, icon, pathLabel } from './dom.ts'
 import { segments, wordChanges, type ChangeKind, type LineMarks, type Segment } from './diffmodel.ts'
 import { fileIcon } from './fileicons.ts'
 import { shortHash, statusName } from './format.ts'
@@ -360,17 +360,16 @@ export function mountDiff(container: HTMLElement, options: DiffOptions): { notes
     openButton.disabled = !file
     if (!file) return
     const letter = file.status[0] ?? 'M'
-    const path = file.oldPath && file.oldPath !== file.path ? `${file.oldPath} → ${file.path}` : file.path
-    const slash = file.path.lastIndexOf('/') + 1
     title.replaceChildren(
       h('span', { class: `status-letter st-${letter}`, title: statusName(letter) ?? file.status }, letter),
       fileIcon(file.path),
-      // The folder muted and the name in bold; a rename shows where the file was.
-      h('span', { class: 'path', title: path }, h('bdi', { dir: 'ltr' }, h('span', { class: 'dir' }, path.slice(0, path.length - file.path.length + slash)), h('b', null, file.path.slice(slash)))),
+      // A rename shows where the file was.
+      ...(file.oldPath && file.oldPath !== file.path ? [pathLabel(file.oldPath, 'path-from'), h('span', { class: 'path-arrow' }, '→')] : []),
+      pathLabel(file.path, 'path'),
       ...(caption ? [h('span', { class: 'diff-caption muted', title: caption }, caption)] : [])
     )
     const rev = (hash: string | null, where: string) =>
-      h('div', { class: 'diff-rev', title: hash === WORKTREE ? '' : hash ?? '' }, hash === WORKTREE ? null : icon('lock'), h('span', { class: 'hash' }, hash === WORKTREE ? t('changesWorking') : shortHash(hash ?? '')), h('bdi', { class: 'path', dir: 'ltr' }, where))
+      h('div', { class: 'diff-rev', title: hash === WORKTREE ? '' : hash ?? '' }, hash === WORKTREE ? null : icon('lock'), h('span', { class: 'hash' }, hash === WORKTREE ? t('changesWorking') : shortHash(hash ?? '')), pathLabel(where, 'path'))
     // An added file has no old version, a deleted one no new version: one half, one label.
     const only = onlySide(file)
     revs.replaceChildren(...(only === 'new' ? [] : [rev(file.from, file.oldPath ?? file.path)]), ...(only === 'old' ? [] : [rev(file.to, file.path)]))

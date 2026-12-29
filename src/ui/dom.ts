@@ -24,6 +24,22 @@ export function append(el: Element, children: Child[]): void {
 }
 
 /**
+ * A path one can read at a glance: its last name stands out, the folders before it are muted, with air around the slashes, and
+ * give way first where room is short. `cls` places it; the whole path is in the tip.
+ */
+export function pathLabel(path: string, cls: string): HTMLElement {
+  const names = path.split('/')
+  const own = names.pop()!
+  const slash = () => h('span', { class: 'path-slash' }, '/')
+  return h(
+    'span',
+    { class: `path-label ${cls}`, title: path },
+    ...(names.length ? [h('span', { class: 'path-lead' }, ...names.flatMap((name, i) => (i ? [slash(), name] : [name]))), slash()] : []),
+    h('span', { class: 'path-own' }, own)
+  )
+}
+
+/**
  * Puts the rows of a tree into `container` with the keyboard of one: ↑/↓ move between rows, → opens a
  * closed folder or enters an open one, ← closes an open folder or goes up to the row's folder, Enter
  * clicks a row and Space a folder. A folder row has aria-expanded and opens or closes on click;

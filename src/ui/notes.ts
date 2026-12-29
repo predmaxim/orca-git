@@ -4,7 +4,7 @@ import { t, type MessageKey } from '../shared/i18n.ts'
 import { WORKTREE } from '../shared/changes.ts'
 import { draftCoordinates, lastAnswer, MAX_BODY, MAX_IMAGES, MAX_QUOTE, MAX_REVIEW_SKILLS, neverSent, noteBlob, noteFileIndex, stateOf, unsentOf } from '../shared/notes.ts'
 import { api, copyText, errorMessage, orca } from './api.ts'
-import { h, icon, ICONS } from './dom.ts'
+import { h, icon, ICONS, pathLabel } from './dom.ts'
 import { fullDate, hhmm, relativeDate, shortHash } from './format.ts'
 import { markRange } from './highlight.ts'
 import { disposeImages, thumbnail, uploadImage } from './images.ts'
@@ -557,7 +557,7 @@ export function mountNotes(options: {
       const unassigned = !d.branch && !draftPlaces.get(d.key)?.branch
       return h('div', { class: 'notes-item' },
         h('button', { class: 'notes-open', title: t('reviewDraftResume'), onclick: () => resumeDraft(d) },
-          h('span', { class: 'notes-where' }, h('span', { class: 'path' }, d.anchor.path), unassigned ? label('reviewLegacy') : null),
+          h('span', { class: 'notes-where' }, pathLabel(d.anchor.path, 'path'), unassigned ? label('reviewLegacy') : null),
           h('span', null, firstLine(d.text)), ...d.images.map(i => h('span', { class: 'muted' }, i.name))),
         dropTool('reviewDraftDelete', () => {
           if (editor?.draft === d.key) { closeEditor(); return }
@@ -1274,7 +1274,6 @@ export function mountNotes(options: {
     // A thread the code does not show is read here, whole.
     const whole = n.outdated || legacy.includes(n)
     const at = `${n.path}:${lineSpan(n)}`
-    const name = n.path.lastIndexOf('/') + 1
     return h(
       'div',
       { class: `notes-item${n.resolvedAt !== undefined ? ' resolved' : ''}` },
@@ -1287,7 +1286,7 @@ export function mountNotes(options: {
           h(
             'span',
             { class: 'notes-where' },
-            h('span', { class: 'path', title: at }, h('span', { class: 'dir' }, at.slice(0, name)), at.slice(name)),
+            pathLabel(at, 'path'),
             label(placedSide(n) === 'old' ? 'noteSideOld' : 'noteSideNew'),
             ...labels(n),
             n.outdated ? outdatedLabel(n, true) : null,
