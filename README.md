@@ -78,7 +78,8 @@ right-click menu to rewrite history. The interface follows Orca's language (Engl
 - **Files of the selection**: the changed files of all selected commits as a folder tree with status
   letters (added, modified, deleted, renamed) and path search. One button in the header folds all folders, or
   opens them when some are folded (`Shift+E`); the one next to it hides the folders: the files then stand in one list, in the same
-  order, each with its folder after the name. For each file the diff runs from its
+  order, each with its folder after the name. In a path, here and in the Diff tab, the last name stands out and the folders before
+  it are muted; where room is short they are cut, not the name, and the tip has the whole path. For each file the diff runs from its
   state before the earliest selected commit that touched it to its state after the latest one, so a
   selection across a merge works too. A click (or Enter) opens the file's diff in the Diff tab.
   Tree keys (here and in the branch tree): ↑ / ↓ move between rows, → opens a folder or steps into it,
@@ -112,7 +113,7 @@ right-click menu to rewrite history. The interface follows Orca's language (Engl
   starts a new one on the next request, and the new one shows them again instead of the placeholder. It is
   laid out after WebStorm's diff: one row of icon tools, each named with its key in its tooltip (↑ / ↓ the
   changes, ‹ / › the files with "1/12 files", Side by side and Unified, **Wrap long lines**, **Whole file**,
-  **Go to file**), the file's folder muted and its name in bold, "N changes" (the blocks F7 goes through),
+  **Go to file**), the file's path with its name in bold, "N changes" (the blocks F7 goes through),
   then the review's notes count and **To agent**; under it, the revision of each half with a lock, its short
   hash and path. **Side by side**: each half runs on with its own text, without empty rows for what only the other one has;
   the line numbers stand in the middle, and a band between them joins the two sides of a change: green for added lines,

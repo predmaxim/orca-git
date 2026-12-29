@@ -144,6 +144,7 @@ async function run() {
   expect(!changesSection.classList.contains('collapsed'), 'a click on the icon leaves the section open')
   expect(names() === 'src ui diff.ts review.ts test new.js' && folders().title === 'Hide folders' && folders().innerHTML !== icon, 'in folders: ' + names() + ', ' + folders().title)
   expect(!$('.ch-row .dir'), 'a file under its folder does not repeat it')
+  expect(row('src/ui').title === 'src/ui', 'a folder says its whole path in the tip')
   expect(state(box('src')) === 'part' && state(box('src/ui')) === 'on' && state(box('test')) === 'off', 'a folder has the state of its files')
   row('src/ui/diff.ts').click()
   await until(() => sent('changes.open').at(-1)?.folders === true, 'the Diff tab is told of the folders')

@@ -3,7 +3,7 @@ import type { ReviewNote, SelectionFile } from '../shared/protocol.ts'
 import { orderedFiles, type FileNode } from '../shared/filetree.ts'
 import { t, type MessageKey } from '../shared/i18n.ts'
 import { lastAnswer, noteTone, type NoteTone } from '../shared/notes.ts'
-import { h, icon, mountTree } from './dom.ts'
+import { h, icon, mountTree, pathLabel } from './dom.ts'
 import { focusedMark, mountFileMarks, type FileMark } from './filemarks.ts'
 import { fileIcon, folderIcon } from './fileicons.ts'
 import { shortHash, statusName } from './format.ts'
@@ -48,7 +48,7 @@ export function dirPaths(nodes: FileNode[]): string[] {
 }
 
 /** The folder of a file, after its name in a list without folders. */
-export const folderOf = (path: string): HTMLElement => h('span', { class: 'dir' }, h('bdi', { dir: 'ltr' }, path.slice(0, Math.max(0, path.lastIndexOf('/')))))
+export const folderOf = (path: string): HTMLElement => pathLabel(path.slice(0, Math.max(0, path.lastIndexOf('/'))), 'dir')
 
 export function renderFileTree(container: HTMLElement, tree: FileNode[], host: FileTreeHost): void {
   const nodes = host.flat ? orderedFiles(tree).map((file): FileNode => ({ kind: 'file', name: file.path.slice(file.path.lastIndexOf('/') + 1), file })) : tree
@@ -80,12 +80,14 @@ export function renderFileTree(container: HTMLElement, tree: FileNode[], host: F
               style: `padding-left:${pad}`,
               dataset: { key: node.path },
               role: 'treeitem',
+              title: node.path,
               'aria-expanded': String(open),
               onclick: toggle
             },
             icon(open ? 'chevronDown' : 'chevronRight'),
             folderIcon(),
-            h('span', { class: 'name' }, node.name),
+            // Folders with nothing else in them stand in one row.
+            pathLabel(node.name, 'name'),
             h('span', { class: 'ft-count' }, String(node.count))
           )
         )

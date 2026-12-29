@@ -114,6 +114,7 @@ async function run() {
   const input = (name) => calls.filter(([n]) => n===name).map(([,i]) => i)
   const viewOnly = JSON.stringify({from, to})
   expect(box.querySelector('.diff-header').textContent.includes('eeeeeeee «Fix parser»'), 'the header names the commit of the view')
+  expect(box.querySelector('.diff-title .path').title === 'b.txt', 'the header names the file')
   const card = (id) => [...box.querySelectorAll('.d-note')].find(el => el.dataset.id===id)
   const here = card('here')
   expect(here?.closest('.d-half')?.dataset.side === 'old' && here.textContent.includes('Changed in this commit') && here.textContent.includes('Line 3 · old'), 'a note the commit rewrote stands in the old column with its label')
@@ -165,6 +166,24 @@ async function run() {
   css.rel = 'stylesheet'
   css.href = '/src/ui/styles.css'
   await new Promise((done) => { css.onload = done; document.head.append(css) })
+  // A path short of room keeps its last name whole and gives up the folders before it.
+  const { pathLabel } = await import('../src/ui/dom.ts')
+  const long = 'web/modules/player/domain/utils/estimateDuration'
+  const slip = document.createElement('div')
+  slip.style.width = '180px'
+  slip.append(pathLabel(long, 'path'))
+  document.body.append(slip)
+  const [lead, own] = ['.path-lead', '.path-own'].map(part => slip.querySelector(part))
+  expect(slip.textContent === long && slip.firstChild.title === long, 'the label reads as the path: ' + slip.textContent)
+  expect(own.textContent === 'estimateDuration' && own.scrollWidth <= own.clientWidth && lead.scrollWidth > lead.clientWidth && lead.clientWidth > 0, 'the last name of a long path is cut')
+  // Beside a file's name in a list the folder takes the room that is left, and the name stays whole.
+  slip.className = 'ft-row'
+  const name = Object.assign(document.createElement('span'), {className:'name', textContent:'bitrates.ts'})
+  slip.replaceChildren(name, pathLabel(long, 'dir'))
+  const cut = name.getBoundingClientRect().width
+  slip.style.width = '900px'
+  expect(cut === name.getBoundingClientRect().width, `the name of a listed file is cut for its folder: ${cut} px`)
+  slip.remove()
   box.style.cssText = 'width:900px;height:500px;display:flex;flex-direction:column'
   const prefs = []
   const wfile = {path:'w.txt', status:'M', from:'1'.repeat(40), to:'2'.repeat(40), oldBlob:'3'.repeat(40), newBlob:'4'.repeat(40)}
