@@ -1,5 +1,8 @@
 import type { DiffHunk, DiffLine, FileDiff } from './protocol.ts'
 
+/** The unchanged lines shown on each side of a change, as in WebStorm. The worker asks git for one more: with it, the file goes on. */
+export const CONTEXT_LINES = 4
+
 /**
  * A hunk as the worker sends it: its lines in one string, each its kind character and its text, joined by LF. Orca refuses
  * a worker's answer of more than 10 000 objects whatever its size, and an object per line passes that at 10 000 lines.

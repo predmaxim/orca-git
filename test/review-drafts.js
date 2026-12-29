@@ -39,19 +39,19 @@ async function open(files) {
   document.body.append(main, draftHost)
   const diff = {hunks: [{lines: [{kind: '+', new: 1, text: 'code'}, {kind: '+', new: 2, text: 'more'}]}]}
   let current = 0
-  const notes = mountNotes({root, files, branch, head, draftHost, onAgent() {}, closed() {}, rerender: render,
+  const notes = mountNotes({root, files, branch, head, draftHost, onAgent() {}, closed() {}, rerender: render, reveal() {},
     show(index, whole, then) { current = index; render(); then() }})
   document.body.prepend(...notes.buttons)
   function render() {
     main.replaceChildren()
     if (!files[current]) return
-    notes.attach(main, diff, files[current], 'unified')
+    notes.attach(main, diff, files[current])
     for (const [idx, text] of ['code', 'more'].entries()) {
       const cell = document.createElement('div')
       cell.className = 'd-code add'
       cell.dataset.new = String(idx + 1)
       cell.textContent = text
-      main.append(cell, ...notes.rowsAfter('new', idx + 1, 'unified'))
+      main.append(cell, ...notes.cardsAfter('new', idx + 1))
     }
   }
   render()
@@ -96,7 +96,7 @@ async function run() {
   document.querySelector('textarea').dispatchEvent(new KeyboardEvent('keydown', {key:'Enter',bubbles:true}))
   expect(writes === 0, 'the held-off editor cannot submit the old review')
   view.notes.hold('upload pending', false)
-  expect(view.notes.buttons[0].checkVisibility() && document.querySelector('.d-notes textarea'), 'returning to review restores the inline input and tools')
+  expect(view.notes.buttons[0].checkVisibility() && document.querySelector('.d-note textarea'), 'returning to review restores the inline input and tools')
   upload.resolve({ok:true,image:uploaded})
   await wait(() => paths?.images?.includes(uploaded.id) && paths.paths.includes(file.path))
   expect(records().every(d => !d.images.some(image => image.id === uploaded.id)), 'even a full store pins the image while it exists only in the editor')
@@ -143,7 +143,7 @@ async function run() {
   const later = {...file, newBlob: 'c'.repeat(40), to: 'd'.repeat(40)}
   place = (d) => d.branch === branch ? {branch, path: later.path, at: {...d.anchor, start:{line:1,col:0}, end:{line:1,col:4}, blob:later.newBlob, rev:later.to}} : {branch:d.branch}
   view = await open([later])
-  const moved = document.querySelector('.d-notes textarea')
+  const moved = document.querySelector('.d-note textarea')
   expect(moved?.value === saved.text && !view.draftHost.textContent, 'a uniquely relocated draft returns to the matching inline editor')
   expect(records().find((d) => d.key === saved.key)?.anchor.quote === 'more', 'relocation preserves the original anchor for future revisions')
   view.notes.dispose()

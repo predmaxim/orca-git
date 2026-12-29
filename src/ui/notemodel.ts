@@ -1,13 +1,6 @@
 import { t } from '../shared/i18n.ts'
 import { lastAnswer, stateOf, unsentOf } from '../shared/notes.ts'
-import type { DiffHunk, DiffLine, NoteMessage, NotePoint, NoteSide, ReviewNote } from '../shared/protocol.ts'
-import type { DiffMode } from './diff.ts'
-
-/** Split: the column the selection starts in. Unified: a deleted line starts an old-side selection, any other a new-side one. */
-export function pickSide(mode: DiffMode, column: 'left' | 'right', kind: DiffLine['kind']): NoteSide {
-  if (mode === 'split') return column === 'left' ? 'old' : 'new'
-  return kind === '-' ? 'old' : 'new'
-}
+import type { DiffHunk, NoteMessage, NotePoint, NoteSide, ReviewNote } from '../shared/protocol.ts'
 
 /** The numbered lines of one side of the hunks. */
 export function sideLines(hunks: DiffHunk[], side: NoteSide): Map<number, string> {

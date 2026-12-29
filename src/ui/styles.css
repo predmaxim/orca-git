@@ -2301,10 +2301,7 @@ input[type='radio']:focus-visible {
 .diff-body {
   flex: 1;
   min-width: 0;
-  /* A column: the scroll bars of a short diff take the rest of its height. */
-  display: flex;
-  flex-direction: column;
-  overflow: auto;
+  overflow: hidden auto;
   outline: 0;
   user-select: text;
   background: var(--code-bg);
@@ -2384,7 +2381,17 @@ input[type='radio']:focus-visible {
   font: var(--editor-size, 13px) / round(calc(var(--editor-size, 13px) * 1.584), 1px) "JetBrains Mono", var(--font-code);
   letter-spacing: 0;
   tab-size: 4;
-  min-width: min-content;
+  /* In view whatever the body is scrolled to: the halves move under it (halves.ts). */
+  position: sticky;
+  top: 0;
+  height: 100%;
+  overflow: clip;
+  display: grid;
+}
+
+/* The connectors stand between the numbers of the halves. */
+.diff-lines.split {
+  grid-template-columns: minmax(0, 1fr) 24px minmax(0, 1fr);
 }
 
 /* Orca's colors come with the rest of Orca's editor font. */
@@ -2395,173 +2402,309 @@ input[type='radio']:focus-visible {
   font-variant-ligatures: var(--editor-ligatures, normal);
 }
 
-.diff-lines .d-row {
+/* A half scrolls sideways by itself, its bar at the bottom of the view; halves.ts moves the other one along. */
+.d-half {
+  min-width: 0;
+  overflow: auto hidden;
+  scrollbar-width: thin;
+  container-type: inline-size;
+}
+
+/* Cuts the column at the view without making the half scroll down on its own: a selection dragged past the edge would do that. */
+.d-clip {
+  width: max-content;
+  min-width: 100%;
+  height: 100%;
+  overflow: visible clip;
+}
+
+.d-col {
   display: grid;
+  grid-template-columns: auto minmax(max-content, 1fr);
+  min-height: 100%;
+  background: var(--code-bg);
+  will-change: transform;
 }
 
-.diff-lines.split .d-row {
-  grid-template-columns: var(--num-w) minmax(0, 1fr) var(--num-w) minmax(0, 1fr);
+.diff-lines.split .d-half[data-side='old'] .d-col {
+  grid-template-columns: minmax(max-content, 1fr) auto;
 }
 
-.diff-lines.unified .d-row {
-  grid-template-columns: var(--num-w) var(--num-w) minmax(0, 1fr);
+.diff-lines.wrap .d-clip {
+  width: 100%;
 }
 
-.diff-lines .d-num {
-  padding: 0 6px;
-  text-align: right;
+.diff-lines.wrap .d-col {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.diff-lines.wrap.split .d-half[data-side='old'] .d-col {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+/* The numbers stay while their half scrolls sideways; halves.ts puts each run of them beside its lines. */
+.d-nums {
+  --cols: 1;
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: calc(var(--num-w) * var(--cols));
+  border-right: 1px solid var(--border);
+  background: var(--code-bg);
   color: var(--code-num);
   user-select: none;
 }
 
-.diff-lines .d-num.add {
-  background: var(--line-add-words);
+.diff-lines.unified .d-nums {
+  --cols: 2;
 }
 
-.diff-lines .d-num.del {
-  background: var(--line-del-words);
+.diff-lines.split .d-half[data-side='old'] .d-nums {
+  right: 0;
+  border-right: 0;
+  border-left: 1px solid var(--border);
 }
 
-.diff-lines .d-code {
+.d-num {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+
+.d-num:not(.d-fold, .none),
+.d-num > div {
+  display: grid;
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+}
+
+.diff-lines.wrap .d-num:not(.d-fold, .none) {
+  display: block;
+}
+
+.d-num span:not(.d-wave) {
+  padding: 0 6px;
+  text-align: right;
+  white-space: pre;
+}
+
+.d-text {
+  position: relative;
+}
+
+.d-code {
+  /* As high as its number, also with a character from another font (an emoji), which can stand taller. */
+  height: 1lh;
   padding: 0 10px;
+  white-space: pre;
 }
 
 .diff-lines.wrap .d-code {
+  height: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-/* Unwrapped, as in WebStorm: each half's text shifts sideways with its own scroll bar; diff.ts writes the shift of each half
-   into a style rule of its own, so a scroll restyles only that half's text, not the whole view. */
-.diff-lines:not(.wrap) .d-code {
-  white-space: pre;
-  overflow: hidden;
-}
-
-.diff-lines:not(.wrap) .d-code > .cx {
-  display: inline-block;
-  vertical-align: top;
-}
-
-/* A row off screen is not laid out until it comes near: a sideways scroll then restyles only what shows, even in a file of
-   10,000 lines. Unwrapped code rows are one line tall; the rows of notes are left out, their height varies. */
-.diff-lines:not(.wrap) .d-row:not(.d-notes) {
-  content-visibility: auto;
-  /* One line of the code's own height. Set, not contain-intrinsic-size: Chromium (158) leaves a row out of view at its old one after a zoom. */
-  height: 1lh;
-}
-
-/* A hundred characters in the code's font, for the width of a character (the scroll bars' length). */
-.diff-lines .cx-probe {
-  /* Not absolute: that would stretch the page past the window, and a jump to a note would scroll the header away. */
-  position: fixed;
-  visibility: hidden;
-  white-space: pre;
-  pointer-events: none;
-}
-
-/* The halves' scroll bars, kept at the bottom of the view, as in WebStorm: under a short diff their boxes fill the room left
-   below the code, each with its bar at its lower edge. Their columns use the code's font too: --num-w is in ch of it. */
-.diff-hbars {
-  flex: 1 0 auto;
+/* A card belongs to its half: as wide as what the half shows of the code, and still when the code scrolls sideways. */
+.d-card {
   position: sticky;
-  bottom: 0;
-  z-index: 1;
-  display: grid;
-  font: var(--editor-size, 13px)/1 "JetBrains Mono", var(--font-code);
+  left: var(--num-w);
+  display: flow-root;
+  width: calc(100cqw - var(--num-w));
+  background: var(--code-bg);
 }
 
-:root[data-diff-colors='orca'] .diff-hbars {
-  font-family: var(--editor-font, var(--font-code));
+.diff-lines.split .d-half[data-side='old'] .d-card {
+  left: 0;
 }
 
-.diff-hbars.split {
-  grid-template-columns: var(--num-w) minmax(0, 1fr) var(--num-w) minmax(0, 1fr);
+.diff-lines.unified .d-card {
+  left: calc(var(--num-w) * 2);
+  width: calc(100cqw - var(--num-w) * 2);
 }
 
-.diff-hbars.unified {
-  grid-template-columns: var(--num-w) var(--num-w) minmax(0, 1fr);
+.d-links {
+  width: 100%;
+  height: 100%;
+  background: var(--code-bg);
 }
 
-.diff-hbars .hbar {
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: thin;
+/* Never thinner than a line, as in WebStorm, where one side has no lines. */
+.d-links path {
+  stroke-width: 1px;
 }
 
-.diff-hbars .hbar-fill {
-  height: 1px;
+.d-links .added {
+  fill: var(--line-add);
+  stroke: var(--line-add);
 }
 
-/* The line between the halves goes on below the code. */
-.diff-hbars .hbar[data-side='old'] {
-  border-right: 1px solid var(--border);
+.d-links .deleted {
+  fill: var(--line-del);
+  stroke: var(--line-del);
 }
 
-.diff-lines.split .d-code:nth-child(2) {
-  border-right: 1px solid var(--border);
+.d-links .modified {
+  fill: url(#d-modified);
 }
 
-.diff-lines .d-code.add {
-  background: var(--line-add);
+.d-links .old {
+  stop-color: var(--line-mod-old);
 }
 
-.diff-lines .d-code.del {
-  background: var(--line-del);
+.d-links .new {
+  stop-color: var(--line-mod-new);
 }
 
-.diff-lines .d-code.add:has(.word) {
-  background: var(--line-add-words);
+.d-links .fold {
+  fill: none;
+  stroke: var(--code-wave);
 }
 
-.diff-lines .d-code.del:has(.word) {
-  background: var(--line-del-words);
+/* A line's color, and the lighter one of a block whose changed words are marked. */
+:is(.d-run, .d-num).add {
+  --line: var(--line-add);
+  --line-words: var(--line-add-words);
+  --word: var(--word-add);
 }
 
-.diff-lines .d-code.d-empty {
-  background: repeating-linear-gradient(135deg, transparent 0 4px, var(--code-empty) 4px 5px);
+:is(.d-run, .d-num).del {
+  --line: var(--line-del);
+  --line-words: var(--line-del-words);
+  --word: var(--word-del);
 }
 
-/* WebStorm leaves the side without the lines empty. */
-:root[data-diff-colors='webstorm'] .diff-lines .d-code.d-empty {
-  background: none;
+:is(.d-run, .d-num).mod-old {
+  --line: var(--line-mod-old);
+  --line-words: var(--line-mod-old-words);
+  --word: var(--word-mod-old);
 }
 
-.diff-lines .add .word {
-  background: var(--word-add);
-  border-radius: 2px;
+:is(.d-run, .d-num).mod-new {
+  --line: var(--line-mod-new);
+  --line-words: var(--line-mod-new-words);
+  --word: var(--word-mod-new);
 }
 
-.diff-lines .del .word {
-  background: var(--word-del);
-  border-radius: 2px;
+.d-run:not(.same),
+.d-num:is(.add, .del, .mod-old, .mod-new) {
+  background: var(--line);
 }
 
-/* Unchanged lines git left out, as WebStorm folds them: a row of the code's height; a click shows the whole file. */
-.diff-lines .d-fold {
+.d-run.words {
+  background: var(--line-words);
+}
+
+.d-run .word {
+  background: var(--word);
+}
+
+/* A change that runs on over the line break is marked to the edge of the half. */
+.d-code.to-end {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 10px;
-  font: 12px/21px var(--font-ui);
-  color: var(--muted-fg);
-  background: var(--code-hunk);
+}
+
+.d-code.to-end::after {
+  content: '';
+  flex: 1;
+  margin-right: -10px;
+  background: var(--word);
+}
+
+/* The half without the lines of a block: a line where they are in the other one. */
+:is(.d-block, .d-num).none {
+  height: 0;
+}
+
+.d-block.none {
+  position: relative;
+}
+
+:is(.d-block, .d-num).none::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -1px;
+  height: 1px;
+  background: var(--mark-add);
+}
+
+:is(.d-block, .d-num).none.deleted::before {
+  background: var(--mark-del);
+}
+
+/* Unchanged lines folded away, as WebStorm draws them: a wave through both halves; a click shows the lines. */
+.d-fold {
+  position: relative;
+  height: 1lh;
   cursor: pointer;
   user-select: none;
 }
 
-.diff-lines .d-fold:hover {
-  color: var(--code-fg);
+.d-num.d-fold {
+  position: absolute;
 }
 
-.diff-lines .d-fold:focus-visible {
+.d-wave {
+  position: absolute;
+  inset: calc(50% - 4px) 0 auto;
+  height: 8px;
+}
+
+.d-wave svg {
+  display: block;
+  width: 100%;
+  height: 8px;
+}
+
+/* From the edge of the code to the left: the wave goes on unbroken into the numbers beside it. */
+.d-num .d-wave {
+  display: flex;
+  justify-content: flex-end;
+  overflow: hidden;
+}
+
+.d-num .d-wave svg {
+  flex: none;
+  width: 320px;
+}
+
+.d-fold:is(:hover, :focus-visible) .d-wave rect {
+  fill: url(#d-wave-on);
+}
+
+.d-fold:focus-visible {
   outline: 1px solid var(--ring);
   outline-offset: -1px;
 }
 
-.diff-lines .d-fold .icon {
-  width: 13px;
-  height: 13px;
+/* The declaration the wave hides; it stays in view when the code scrolls sideways. */
+.d-fold-name {
+  position: sticky;
+  left: calc(var(--num-w) + 22px);
+  display: inline-block;
+  max-width: calc(100cqw - var(--num-w) - 44px);
+  margin-left: 22px;
+  padding: 0 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: top;
+  border-radius: 3px;
+  background: var(--code-hunk);
+  color: var(--muted-fg);
+}
+
+.diff-lines.split .d-half[data-side='old'] .d-fold-name {
+  left: 22px;
+}
+
+/* The wave's patterns, for all folds. */
+.d-defs {
+  color: var(--code-wave);
+  position: absolute;
+  width: 0;
+  height: 0;
 }
 
 /* ---------- Review notes (notes.ts) ---------- */
@@ -2595,16 +2738,10 @@ input[type='radio']:focus-visible {
 }
 
 /* While a selection is made, data-pick names its side: the other side and the cards stay out of it. */
-.diff-lines.split[data-pick='old'] .d-code:nth-child(4),
-.diff-lines.split[data-pick='new'] .d-code:nth-child(2),
-.diff-lines.unified[data-pick='old'] .d-code.add,
-.diff-lines.unified[data-pick='new'] .d-code.del,
+.diff-lines[data-pick='old'] .d-code:not([data-old]),
+.diff-lines[data-pick='new'] .d-code:not([data-new]),
 .diff-lines[data-pick] .d-note {
   user-select: none;
-}
-
-.diff-lines.split .d-notes > :nth-child(2) {
-  border-right: 1px solid var(--border);
 }
 
 /*
@@ -3644,9 +3781,18 @@ details[open] > .notes-group .icon {
   --code-fg: #d4d4d4;
   --code-num: #858585;
   --code-hunk: var(--orca-muted);
-  --code-empty: #cccccc33;
+  --code-wave: #555555;
   --line-add: rgb(155 185 85 / 20%);
   --line-del: rgb(255 0 0 / 20%);
+  /* A changed line: Orca shows it deleted and added. */
+  --line-mod-old: var(--line-del);
+  --line-mod-new: var(--line-add);
+  --line-mod-old-words: var(--line-del-words);
+  --line-mod-new-words: var(--line-add-words);
+  --word-mod-old: var(--word-del);
+  --word-mod-new: var(--word-add);
+  --mark-add: rgb(155 185 85 / 60%);
+  --mark-del: rgb(255 0 0 / 50%);
   --line-add-words: var(--line-add);
   --line-del-words: var(--line-del);
   --word-add: #9ccc2c33;
@@ -3672,7 +3818,7 @@ details[open] > .notes-group .icon {
 :root.light {
   --code-fg: #000000;
   --code-num: #237893;
-  --code-empty: #22222233;
+  --code-wave: #d0d0d0;
   --word-add: #9ccc2c40;
   --hl-keyword: #0000ff;
   --hl-string: #a31515;
@@ -3694,7 +3840,6 @@ details[open] > .notes-group .icon {
   --code-fg: #bcbec4;
   --code-num: #4b5059;
   --code-hunk: #2b2d30;
-  --code-empty: #bcbec40d;
   --line-add: #294436;
   --line-del: #484a4a;
   /* WebStorm fills a changed line lighter when it marks the changed words: 40% of the color over the editor. */
@@ -3702,6 +3847,14 @@ details[open] > .notes-group .icon {
   --line-del-words: color-mix(in srgb, #484a4a 40%, #191a1c);
   --word-add: #294436;
   --word-del: #484a4a;
+  --line-mod-old: #385570;
+  --line-mod-new: #385570;
+  --line-mod-old-words: color-mix(in srgb, #385570 40%, #191a1c);
+  --line-mod-new-words: color-mix(in srgb, #385570 40%, #191a1c);
+  --word-mod-old: #385570;
+  --word-mod-new: #385570;
+  --mark-add: #447152;
+  --mark-del: #656e76;
   --hl-keyword: #cf8e6d;
   --hl-string: #6aab73;
   --hl-number: #2aacb8;
@@ -3726,13 +3879,20 @@ details[open] > .notes-group .icon {
   --code-fg: #080808;
   --code-num: #aeb3c2;
   --code-hunk: #e4e6eb;
-  --code-empty: #0808080d;
   --line-add: #bee6be;
   --line-del: #d6d6d6;
   --line-add-words: color-mix(in srgb, #bee6be 40%, #ffffff);
   --line-del-words: color-mix(in srgb, #d6d6d6 40%, #ffffff);
   --word-add: #bee6be;
   --word-del: #d6d6d6;
+  --line-mod-old: #c2d8f2;
+  --line-mod-new: #c2d8f2;
+  --line-mod-old-words: color-mix(in srgb, #c2d8f2 40%, #ffffff);
+  --line-mod-new-words: color-mix(in srgb, #c2d8f2 40%, #ffffff);
+  --word-mod-old: #c2d8f2;
+  --word-mod-new: #c2d8f2;
+  --mark-add: #aadeaa;
+  --mark-del: #c8c8c8;
   --hl-keyword: #0033b3;
   --hl-string: #067d17;
   --hl-number: #1750eb;
