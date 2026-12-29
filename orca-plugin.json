@@ -13,7 +13,7 @@
     { "path": "images/git-dark.png", "alt": "Six selected commits across two merges with the files they changed as a tree in the sidebar; the Diff tab shows one of the files", "caption": "Select commits in the sidebar, see the files of the whole selection and open one in the Diff tab", "theme": "dark" },
     { "path": "images/review-dark.png", "alt": "Review mode: the files of the branch with their notes in the sidebar; the Diff tab shows a note on a line with the agent's answer and the To agent button", "caption": "Review a branch: write notes on its lines, send them to an agent and read the answers in place", "theme": "dark" },
     { "path": "images/changes-dark.png", "alt": "Changes section with ticked files in folders, a commit title, a description and Commit; the Diff tab shows a changed file with a note and the agent's answer", "caption": "Tick the uncommitted files and commit them, with notes on them too", "theme": "dark" },
-    { "path": "images/diff-dark.png", "alt": "Diff tab with a side-by-side diff of a TypeScript file and syntax highlighting", "caption": "Click a file to see its diff in the Diff tab, side by side or unified", "theme": "dark" },
+    { "path": "images/diff-dark.png", "alt": "Diff tab with a side-by-side diff of a TypeScript file: its halves joined by bands, changed lines in blue", "caption": "Click a file to see its diff in the Diff tab, side by side or unified", "theme": "dark" },
     { "path": "images/branches-dark.png", "alt": "Branches section of the sidebar expanded: local and remote branches grouped into folders by prefix, above the commit graph", "caption": "Branch tree grouped into folders, with checkout, rename, merge and rebase actions", "theme": "dark" }
   ],
   "engines": {
@@ -85,7 +85,7 @@
       {
         "key": "diffColors",
         "title": "Diff colors",
-        "description": "Colors and type of the code in the Diff tab. WebStorm (the default): the editor colors of WebStorm 2026.2 (Islands Dark and Islands Light), background included, in JetBrains Mono with WebStorm's line height. Orca: the colors and font of Orca's file editor with a theme that brings no editor colors of its own (Monaco's dark and light themes); Orca does not pass a theme's editor colors to plugins. The size of the code is the one of Orca's file editor in both, zoom included.",
+        "description": "Colors and type of the code in the Diff tab. WebStorm (the default): the editor colors of WebStorm 2026.2 (Islands Dark and Islands Light), background included, lines changed in place in blue, in JetBrains Mono with WebStorm's line height. Orca: the colors and font of Orca's file editor with a theme that brings no editor colors of its own (Monaco's dark and light themes); Orca does not pass a theme's editor colors to plugins. The size of the code is the one of Orca's file editor in both, zoom included.",
         "type": "string",
         "enum": ["webstorm", "orca"],
         "enumLabels": ["WebStorm", "Orca"],
