@@ -26,7 +26,7 @@ right-click menu to rewrite history. The interface follows Orca's language (Engl
 
 ![Changes section: ticked files in their folders, a commit title and description, and a note on the working copy](images/changes-dark.png)
 
-![Diff tab: a side-by-side diff of a TypeScript file with syntax highlighting](images/diff-dark.png)
+![Diff tab: a side-by-side diff of a TypeScript file, its halves joined by bands: green for an added line, blue for changed ones](images/diff-dark.png)
 
 ![Branch tree grouped into folders](images/branches-dark.png)
 
@@ -312,7 +312,8 @@ right-click menu to rewrite history. The interface follows Orca's language (Engl
     and goes back to the commit list.
   - Files: `Shift+X` regex, `Shift+C` match case, `Shift+E` expands all folders or collapses them when all are open.
   - Details: ↑ / ↓ move between the commits, Enter or Space opens one.
-  - Diff tab: `Shift+S` switches between Split (side by side) and Unified, `Shift+W` Whole file,
+  - Diff tab: `F7` / `Shift+F7` go through the changes and ← / → through the files, Tab goes to a wave and Enter
+    opens it, `Shift+S` switches between Split (side by side) and Unified, `Shift+W` Whole file,
     `Ctrl+Shift+A` adds a review note on the selected text, once you click into the tab. `0` only
     brings the tab forward, and a click takes you back to the panel: Orca gives plugins no way to move
     keyboard focus between the panel and the tab.
@@ -490,6 +491,10 @@ The two hooks move that copy to `main` after each commit or merge on `main`, and
 access asks for a new approval. The folder plugin is `local.git-log`, with its own settings and its own stored notes,
 apart from those of `predmaxim.git-log`; loading it from another folder keeps them.
 
+The pictures of this page and of the plugin page come from `scripts/pictures/run.sh`: it builds a demo repository with
+made-up people, serves the real worker, panel and Diff tab, and takes all five in headless Chromium. It writes over `images/`;
+look at them before committing. It needs the Geist font from a checkout of Orca's sources (`GEIST=<path to its woff2>`).
+
 ### Release
 
 Orca installs the newest `vX.Y.Z` tag, not the newest commit, so a release is a tag:
@@ -582,7 +587,10 @@ keeps them all.
 - Local workspaces only: SSH, WSL and paired-host workspaces are not supported yet.
 - The diff viewer is read-only, and very large diffs are cut after 20,000 lines or 900,000 bytes of text,
   whichever comes first: Orca refuses a worker's answer over 1 MiB. The worker sends a hunk's lines as one
-  string, since Orca also counts an answer of more than 10,000 objects as over that limit.
+  string, since Orca also counts an answer of more than 10,000 objects as over that limit. In a file past these limits
+  the waves do not open, as the whole of it does not come.
+- Changed words are not looked for in a block of changes with more than a million pairs of words (a thousand on each
+  side): such a block is colored whole.
 - The Diff tab steps through the files around the one you clicked that fit in 900,000 bytes of JSON
   (about 3,200 files with 50-character paths, 1,400 renamed ones with 200-character paths): Orca refuses
   a worker's answer over 1 MiB. The panel sends only the selected commits and the clicked file, and the

@@ -2632,7 +2632,9 @@ input[type='radio']:focus-visible {
   background: var(--line-words);
 }
 
+/* As high as the line, so marks on lines one under another join: JetBrains Mono's own box is 1.32 em high. */
 .d-run .word {
+  padding-block: calc((1lh - 1.32em) / 2);
   background: var(--word);
 }
 
