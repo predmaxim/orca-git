@@ -5,6 +5,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 async function open(query, w = 1440, h = 900, scale = 16 / 9) {
   const dir = mkdtempSync(process.env.PICTURES + '/profile-')
   const c = spawn('chromium', ['--headless', '--disable-gpu', '--no-first-run', '--disable-extensions', '--remote-debugging-port=0', '--user-data-dir=' + dir, `--window-size=${w},${Math.ceil(h)}`, 'about:blank'], { stdio: 'ignore' })
+  // A scene that fails leaves its browser to this.
+  process.on('exit', () => c.kill())
   while (!existsSync(dir + '/DevToolsActivePort')) await sleep(50)
   await sleep(100)
   const p = readFileSync(dir + '/DevToolsActivePort', 'utf8').split('\n')[0]
