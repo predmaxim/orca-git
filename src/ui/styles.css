@@ -2301,6 +2301,9 @@ input[type='radio']:focus-visible {
 .diff-body {
   flex: 1;
   min-width: 0;
+  /* A column: the scroll bars of a short diff take the rest of its height. */
+  display: flex;
+  flex-direction: column;
   overflow: auto;
   outline: 0;
   user-select: text;
@@ -2457,9 +2460,10 @@ input[type='radio']:focus-visible {
   pointer-events: none;
 }
 
-/* The halves' scroll bars, under their code and kept at the bottom of the view; 1 px tall until a half overflows. Their
-   columns use the code's font too: --num-w is in ch of it. */
+/* The halves' scroll bars, kept at the bottom of the view, as in WebStorm: under a short diff their boxes fill the room left
+   below the code, each with its bar at its lower edge. Their columns use the code's font too: --num-w is in ch of it. */
 .diff-hbars {
+  flex: 1 0 auto;
   position: sticky;
   bottom: 0;
   z-index: 1;
@@ -2487,6 +2491,11 @@ input[type='radio']:focus-visible {
 
 .diff-hbars .hbar-fill {
   height: 1px;
+}
+
+/* The line between the halves goes on below the code. */
+.diff-hbars .hbar[data-side='old'] {
+  border-right: 1px solid var(--border);
 }
 
 .diff-lines.split .d-code:nth-child(2) {

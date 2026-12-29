@@ -178,6 +178,13 @@ async function run() {
   expect(!lines.classList.contains('wrap') && box.querySelectorAll('.diff-hbars .hbar').length === 2, 'no wrap by default, a scroll bar per half')
   const newBar = box.querySelector('.hbar[data-side="new"]')
   expect(newBar.scrollWidth > newBar.clientWidth, 'the long new line overflows its half')
+  // As in WebStorm, the halves reach the bottom of the view however few rows the diff has, their scroll bars there.
+  const reaches = () => [...box.querySelectorAll('.hbar')].every(bar => Math.abs(bar.getBoundingClientRect().bottom - box.querySelector('.diff-body').getBoundingClientRect().bottom) < 1)
+  const oldHalf = box.querySelector('.hbar[data-side="old"]').getBoundingClientRect()
+  const codeEdge = box.querySelector('.d-row:not(.d-notes) > .d-code:nth-child(2)').getBoundingClientRect().right
+  const lastRow = [...box.querySelectorAll('.d-row')].at(-1).getBoundingClientRect().bottom
+  expect(reaches() && box.querySelector('.diff-body').scrollHeight === box.querySelector('.diff-body').clientHeight, 'the scroll bars of a short diff are not at the bottom of the view')
+  expect(oldHalf.top === lastRow && oldHalf.right === codeEdge, 'the old half does not go on to the bottom under its code')
   newBar.scrollLeft = 120
   newBar.dispatchEvent(new Event('scroll'))
   const shiftOf = (column) => getComputedStyle(box.querySelector(`.d-row:not(.d-notes) > .d-code:nth-child(${column}) > .cx`)).transform
@@ -191,6 +198,7 @@ async function run() {
   // A redraw keeps where the halves were scrolled (a note opened or saved redraws the same way).
   header.querySelector('.tool[aria-label^="Show the changes in one column"]').click()
   await frame()
+  expect(reaches(), 'the scroll bar of a short unified diff is not at the bottom of the view')
   expect(box.querySelector('.hbar[data-side="new"]').scrollLeft === 150 && shiftOf(3) === 'matrix(1, 0, 0, 1, -150, 0)', 'a redraw keeps the scroll: ' + shiftOf(3))
   header.querySelector('.tool[aria-label^="Show the two versions side by side"]').click()
   await frame()
@@ -217,6 +225,8 @@ async function run() {
   ;[...box.querySelectorAll('.d-row')].at(-1).scrollIntoView({ block: 'center' })
   expect(codeBody.scrollTop > 0 && scrollY === 0, `the page scrolled by ${scrollY} px, the code by ${codeBody.scrollTop} px`)
   codeBody.scrollTop = 0
+  await frame()
+  expect(reaches() && codeBody.scrollHeight > codeBody.clientHeight, 'the scroll bars of a long diff stay at the bottom of the view')
   await working.reload()
   expect(box.querySelector('.d-row') === first, 'the same diff is not drawn again')
   fail = true

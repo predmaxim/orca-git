@@ -116,8 +116,8 @@ right-click menu to rewrite history. The interface follows Orca's language (Engl
   then the review's notes count and **To agent**; under it, the revision of each half with a lock, its short
   hash and path ("empty" for the side an added or deleted file does not have). Where git left unchanged lines out, a row says "N unchanged lines" instead of a
   `@@ -a +b @@` header; a click (or Enter) on it shows the whole file. Long lines do not wrap: each half
-  scrolls sideways on its own, with its scroll bar at the bottom, a sideways gesture or Shift with the wheel
-  over it, or a selection dragged past its edge, while the line numbers stay; **Wrap long lines** wraps them instead, and the choice is kept like
+  scrolls sideways on its own, with its scroll bar at the bottom of the tab however short the diff is, a sideways
+  gesture or Shift with the wheel over it, or a selection dragged past its edge, while the line numbers stay; **Wrap long lines** wraps them instead, and the choice is kept like
   Side by side and Whole file. Side by side or unified, with changed words highlighted and syntax
   highlighting for 24 languages, in the colors the **Diff colors** setting picks. **WebStorm** (the
   default): WebStorm 2026.2's Islands Dark and Islands Light, the editor background included, gray
