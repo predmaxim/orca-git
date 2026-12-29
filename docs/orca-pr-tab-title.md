@@ -26,7 +26,7 @@ A plugin's diff viewer keeps one tab per repository and steps through the change
 - Titles are kept per tab in memory, so a background tab keeps its name although its frame is unloaded, and two panes on one file have their own. Closing the tab drops the title.
 - One line of plain text: line breaks become spaces, control, bidi and zero-width characters go, and it is cut at 120 characters.
 
-Mechanism: the title is a frame event like `editor.viewState`. The newest-wins lane that views had is now shared by both. In a desktop frame, titles have a send window of their own in the preload, so they never use up the one (600 messages in 10 seconds) that edits, save acknowledgments and pongs need. The frame's shell sends one title per task, the newest, and keeps none waiting, so a tab switch loses none.
+Mechanism: the title is a frame event like `editor.viewState`. The newest-wins lane that views had is now shared by both. In a desktop frame, titles have a send window of their own in the preload, so they never use up the one (600 messages in 10 seconds) that edits, save acknowledgments and pongs need. The frame's shell sends one title per task, the newest, and keeps none waiting, so a tab switch loses none. Past 3,000 titles in 10 seconds the preload drops them, the newest too, until the next one is admitted; the plugin guide says so.
 
 ## Why
 
@@ -43,6 +43,8 @@ Linux (Wayland), dev build with a hidden window, driven over CDP with a demo plu
 
 - next page, `null`, blank title, 1,000 titles in 1,000 separate messages (the last one shows within a second, and an edit right after them is accepted), a reset right before a tab switch, a title with a line break, U+202E and U+200B, a title cut inside an emoji, a number (throws)
 - another tab in front and back, Source, Changes (straight from the editor too), hover card, Rename, plugin off and on, close and open again, a tab closed while a title waits, a title of joiners only, an editor that stops responding, a bytes editor replaced by the size notice and back, a CSV that grew into Orca's paged viewer, a switch to another plugin's editor that sets no title and back, the same file in two panes
+
+After merging `main` on 2026-12-29, the cases that change the tab's label were run again: Source, Changes, the burst, the reset before a tab switch, the size notice, the CSV and the second editor. The other cases ran before that merge.
 
 The drag preview, macOS, Windows and SSH were not tested.
 
@@ -82,7 +84,6 @@ Summary from the coding agent:
 ## Notes
 
 - The tab search still lists the tab by its file's name.
-- `resources/plugins/declarative/orca-runtime.mjs` changed only because the generator rewrote it: the copy on `main` was out of date.
 
 ## Checklist
 
