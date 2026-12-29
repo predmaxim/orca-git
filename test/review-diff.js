@@ -207,6 +207,8 @@ async function run() {
   expect(reaches() && pane().scrollHeight === pane().clientHeight, 'the halves of a short diff do not reach the bottom of the view')
   expect(box.querySelector('.d-nums .mod-new').textContent === '11' && box.querySelector('.d-run.mod-old.words') && box.querySelector('.d-run.mod-new .word'), 'a changed line has one color on both sides, its changed words another')
   expect(box.querySelector('.d-links .modified') && box.querySelector('.d-links .fold'), 'a band joins the halves of the block, a line those of the wave')
+  const word = box.querySelector('.d-run.mod-new .word')
+  expect(Math.abs(word.getBoundingClientRect().height - word.closest('.d-code').getBoundingClientRect().height) < 0.5, `a mark is ${word.getBoundingClientRect().height} px high, its line ${word.closest('.d-code').getBoundingClientRect().height}`)
   // Sideways the half under the pointer leads and the other follows as far as it goes; the shorter one at its end moves nothing.
   const scrolled = async (side, left) => {
     half(side).scrollLeft = left
