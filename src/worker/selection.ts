@@ -4,6 +4,7 @@ import type { FileDiff, SelectionFile } from '../shared/protocol.ts'
 import { oldestFirst } from './actions.ts'
 import { parseUnifiedDiff } from './diff.ts'
 import { stdoutOf, type Git } from './git.ts'
+import { CONTEXT_LINES } from '../shared/diffwire.ts'
 import { t } from '../shared/i18n.ts'
 import { parseRaw, RAW_ENTRY, type RawChange } from './log.ts'
 
@@ -116,7 +117,7 @@ export async function readWorktreeDiff(git: Git, from: string | null, path: stri
   if (from === null && lstatSync(join(git.root, path)).isSymbolicLink()) {
     return { path, binary: false, truncated: false, hunks: [{ oldStart: 0, newStart: 1, section: '', lines: [{ kind: '+', new: 1, text: readlinkSync(join(git.root, path)) }] }] }
   }
-  const command = ['--no-optional-locks', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--full-index', `-U${wholeFile ? 1_000_000 : 3}`]
+  const command = ['--no-optional-locks', 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--full-index', `-U${wholeFile ? 1_000_000 : CONTEXT_LINES + 1}`]
   const paths = [...(oldPath && oldPath !== path ? [literal(oldPath)] : []), literal(path)]
   const args = from === null ? [...command, '--no-index', '--', '/dev/null', `./${path}`] : [...command, '-M', from, '--', ...paths]
   const result = await git.run(args)
@@ -134,6 +135,6 @@ export async function readRangeDiff(git: Git, from: string | null, to: string, p
   if (!path || typeof path !== 'string') throw new Error(t('missingFilePath'))
   const paths = [...(oldPath && oldPath !== path ? [literal(oldPath)] : []), literal(path)]
   // --no-color: as in readFileDiff, color.diff=always would colour the lines.
-  const stdout = await git.out(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--full-index', '-M', `-U${wholeFile ? 1_000_000 : 3}`, from ?? (await emptyTree(git)), to, '--', ...paths])
+  const stdout = await git.out(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--full-index', '-M', `-U${wholeFile ? 1_000_000 : CONTEXT_LINES + 1}`, from ?? (await emptyTree(git)), to, '--', ...paths])
   return { path, ...(oldPath ? { oldPath } : {}), ...parseUnifiedDiff(stdout) }
 }

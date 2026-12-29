@@ -19,8 +19,13 @@ async function run() {
     calls.push([name,input])
     if (name==='range.diff' && input.path==='b.txt') return {path:'b.txt',hunks:[{oldStart:1,newStart:1,section:'',text:' a\n b\n-c\n+C\n d\n e'}]}
     // The WebStorm look: a hunk below line 1 (a fold above it) with a line longer than its half.
-    if (name==='range.diff' && input.path==='w.txt') return {path:'w.txt',hunks:[{oldStart:10,newStart:10,section:'fn',text:' keep\n-old line\n+new line '+'x'.repeat(400)+'\n keep too'}]}
+    if (name==='range.diff' && input.path==='w.txt') return input.wholeFile
+      ? {path:'w.txt',hunks:[{oldStart:1,newStart:1,section:'',text:[...Array.from({length:9},(_,i) => ' line '+(i+1)),'   keep '+'o'.repeat(150),'-old line','+new line '+'x'.repeat(400),' keep too'].join('\n')}]}
+      : {path:'w.txt',hunks:[{oldStart:10,newStart:10,section:'fn',text:'   keep '+'o'.repeat(150)+'\n-old line\n+new line '+'x'.repeat(400)+'\n keep too'}]}
+    // Unequal halves: two blocks only the new side has, one only the old side has, far enough apart to scroll.
+    if (name==='range.diff' && input.path==='u.txt') return {path:'u.txt',hunks:[{oldStart:1,newStart:1,section:'',text:[' a',' b 😀 漢字',...Array.from({length:12},(_,i) => '+added '+i),...Array.from({length:8},(_,i) => ' same '+i),'-gone 1','-gone 2',...Array.from({length:20},(_,i) => ' more '+i),...Array.from({length:30},(_,i) => '+last '+i),' z'].join('\n')}]}
     if (name==='range.diff' && input.path==='z.txt') return {path:'z.txt',hunks:[{oldStart:1,newStart:1,section:'',text:Array.from({length:600},(_,i) => (i===5?'+':' ')+'line '+i).join('\n')}]}
+    if (name==='range.diff' && input.path==='gone.txt') return {path:'gone.txt',hunks:[{oldStart:1,newStart:0,section:'',text:'-x\n-y'}]}
     if (name==='range.diff') return {path:file.path,hunks:[{oldStart:0,newStart:1,section:'',text:'+x'}]}
     if (name==='notes.review' && input.view) return {notes:viewNotes,legacy:[]}
     // notes.open shows the outdated note in its original context: no labels of a view there.
@@ -111,8 +116,7 @@ async function run() {
   expect(box.querySelector('.diff-header').textContent.includes('eeeeeeee «Fix parser»'), 'the header names the commit of the view')
   const card = (id) => [...box.querySelectorAll('.d-note')].find(el => el.dataset.id===id)
   const here = card('here')
-  const cells = here?.closest('.d-row.d-notes')?.children
-  expect(here && cells?.[1].contains(here) && here.textContent.includes('Changed in this commit') && here.textContent.includes('Line 3 · old'), 'a note the commit rewrote stands in the old column with its label')
+  expect(here?.closest('.d-half')?.dataset.side === 'old' && here.textContent.includes('Changed in this commit') && here.textContent.includes('Line 3 · old'), 'a note the commit rewrote stands in the old column with its label')
   expect(card('late')?.textContent.includes('Outdated · changed in bbbbbbbb'), 'an outdated note in the view names the commit that changed it')
   expect(!card('elsewhere'), 'a thread the view does not show has no card')
   expect(input('notes.review').every(i => JSON.stringify(i.view)===viewOnly) && input('notes.review').length, 'notes.review got the view')
@@ -155,7 +159,7 @@ async function run() {
   const source = box.querySelector('.d-note[data-id="src"]')
   expect(source && !source.textContent.includes('changed in') && !source.textContent.includes('Outdated'), 'the original context of a note shows no labels of a view')
   hist.dispose()
-  // The Diff tab after WebStorm: icon tools, revision labels, a fold for the lines git left out, no wrap with a scroll bar per half.
+  // The Diff tab after WebStorm: icon tools, revision labels, waves for the lines left out, halves without empty rows that scroll together.
   // The layout needs the stylesheet, which the checks above do without.
   const css = document.createElement('link')
   css.rel = 'stylesheet'
@@ -172,69 +176,131 @@ async function run() {
   expect([...header.querySelectorAll('.tool')].every(b => b.classList.contains('icon-only') && b.getAttribute('aria-label') && !b.textContent.trim()), 'the toolbar is icons with labels')
   expect(header.querySelector('.files-count').textContent === '1/1 file' && header.querySelector('.diff-count').textContent === '1 change', 'files and changes are counted in words: ' + header.querySelector('.diff-count').textContent)
   expect(!box.querySelector('.diff-info') && box.querySelector('.diff-revs').textContent.includes('11111111') && box.querySelector('.diff-revs').textContent.includes('22222222'), 'revision labels replace the hash line')
-  const fold = box.querySelector('.d-fold')
-  expect(fold?.textContent === '9 unchanged lines' && !box.querySelector('.d-hunk'), 'a fold stands for the lines git left out')
+  const fold = box.querySelector('.d-fold[role=button]')
+  expect(fold?.title === 'Show 9 unchanged lines' && fold.textContent === 'fn' && box.querySelectorAll('.d-text .d-fold').length === 2, 'a wave through both halves stands for the lines git left out: ' + fold?.title)
   const lines = box.querySelector('.diff-lines')
-  expect(!lines.classList.contains('wrap') && box.querySelectorAll('.diff-hbars .hbar').length === 2, 'no wrap by default, a scroll bar per half')
-  const newBar = box.querySelector('.hbar[data-side="new"]')
-  expect(newBar.scrollWidth > newBar.clientWidth, 'the long new line overflows its half')
+  const half = (side) => box.querySelector(`.d-half[data-side="${side}"]`)
+  const pane = () => box.querySelector('.diff-body')
+  expect(!lines.classList.contains('wrap') && box.querySelectorAll('.d-half').length === 2, 'no wrap by default, two halves')
+  expect(half('new').scrollWidth > half('old').scrollWidth && half('old').scrollWidth > half('old').clientWidth, 'both halves overflow, the new one more')
   // As in WebStorm, the halves reach the bottom of the view however few rows the diff has, their scroll bars there.
-  const reaches = () => [...box.querySelectorAll('.hbar')].every(bar => Math.abs(bar.getBoundingClientRect().bottom - box.querySelector('.diff-body').getBoundingClientRect().bottom) < 1)
-  const oldHalf = box.querySelector('.hbar[data-side="old"]').getBoundingClientRect()
-  const codeEdge = box.querySelector('.d-row:not(.d-notes) > .d-code:nth-child(2)').getBoundingClientRect().right
-  const lastRow = [...box.querySelectorAll('.d-row')].at(-1).getBoundingClientRect().bottom
-  expect(reaches() && box.querySelector('.diff-body').scrollHeight === box.querySelector('.diff-body').clientHeight, 'the scroll bars of a short diff are not at the bottom of the view')
-  expect(oldHalf.top === lastRow && oldHalf.right === codeEdge, 'the old half does not go on to the bottom under its code')
-  newBar.scrollLeft = 120
-  newBar.dispatchEvent(new Event('scroll'))
-  const shiftOf = (column) => getComputedStyle(box.querySelector(`.d-row:not(.d-notes) > .d-code:nth-child(${column}) > .cx`)).transform
-  expect(shiftOf(4) === 'matrix(1, 0, 0, 1, -120, 0)' && shiftOf(2) === 'matrix(1, 0, 0, 1, 0, 0)', 'scrolling one half leaves the other: ' + shiftOf(2) + ' / ' + shiftOf(4))
-  // A sideways wheel over a half's code scrolls that half; over a scroll bar it is left to the bar.
-  const oldBar = box.querySelector('.hbar[data-side="old"]')
-  oldBar.dispatchEvent(new WheelEvent('wheel', { deltaX: 50, bubbles: true, cancelable: true }))
-  expect(newBar.scrollLeft === 120, 'a wheel over the old bar leaves the new half alone')
-  box.querySelector('.d-row:not(.d-notes) > .d-code:nth-child(4)').dispatchEvent(new WheelEvent('wheel', { deltaX: 30, bubbles: true, cancelable: true }))
-  expect(newBar.scrollLeft === 150, 'a wheel over the new code scrolls the new half: ' + newBar.scrollLeft)
+  const reaches = () => [...box.querySelectorAll('.d-half')].every(el => Math.abs(el.getBoundingClientRect().bottom - pane().getBoundingClientRect().bottom) < 1)
+  expect(reaches() && pane().scrollHeight === pane().clientHeight, 'the halves of a short diff do not reach the bottom of the view')
+  expect(box.querySelector('.d-nums .mod-new').textContent === '11' && box.querySelector('.d-run.mod-old.words') && box.querySelector('.d-run.mod-new .word'), 'a changed line has one color on both sides, its changed words another')
+  expect(box.querySelector('.d-links .modified') && box.querySelector('.d-links .fold'), 'a band joins the halves of the block, a line those of the wave')
+  // Sideways the half under the pointer leads and the other follows as far as it goes; the shorter one at its end moves nothing.
+  const scrolled = async (side, left) => {
+    half(side).scrollLeft = left
+    for (let i = 0; i < 30; i++) await frame()
+    return [half('old').scrollLeft, half('new').scrollLeft].map(Math.round)
+  }
+  const room = half('old').scrollWidth - half('old').clientWidth
+  const together = async (side, left, old, next, why) => {
+    const at = await scrolled(side, left)
+    expect(Math.abs(at[0] - old) <= 1 && Math.abs(at[1] - next) <= 1, `${why}: ${at}, not ${old},${next}`)
+  }
+  await together('new', 60, 60, 60, 'the old half follows the new one')
+  await together('new', room + 300, room, room + 300, 'the longer half goes on alone')
+  await together('old', room + 500, room, room + 300, 'the shorter half at its end throws the longer one back')
+  await together('old', room - 40, room - 40, room - 40, 'on the way back they join')
+  const numbers = box.querySelector('.d-half[data-side="new"] .d-nums').getBoundingClientRect().left
+  expect(Math.round(numbers) === Math.round(half('new').getBoundingClientRect().left), 'the numbers stay while the code scrolls sideways')
   // A redraw keeps where the halves were scrolled (a note opened or saved redraws the same way).
   header.querySelector('.tool[aria-label^="Show the changes in one column"]').click()
   await frame()
-  expect(reaches(), 'the scroll bar of a short unified diff is not at the bottom of the view')
-  expect(box.querySelector('.hbar[data-side="new"]').scrollLeft === 150 && shiftOf(3) === 'matrix(1, 0, 0, 1, -150, 0)', 'a redraw keeps the scroll: ' + shiftOf(3))
+  expect(reaches() && !half('old') && Math.round(half('new').scrollLeft) === Math.min(room - 40, half('new').scrollWidth - half('new').clientWidth), 'a redraw keeps the scroll: ' + half('new').scrollLeft)
+  expect(box.querySelector('.d-run.del') && box.querySelector('.d-run.add') && !box.querySelector('.mod-new'), 'one column shows a changed line deleted and added')
   header.querySelector('.tool[aria-label^="Show the two versions side by side"]').click()
   await frame()
   const wrapButton = [...header.querySelectorAll('.tool')].find(b => b.getAttribute('aria-label') === 'Wrap long lines')
   wrapButton.click()
   await frame()
-  expect(box.querySelector('.diff-lines').classList.contains('wrap') && !box.querySelector('.diff-hbars .hbar') && wrapButton.getAttribute('aria-pressed') === 'true', 'the wrap button wraps')
+  const wrapped = [...half('new').querySelectorAll('.d-code')].map(el => Math.round(el.getBoundingClientRect().height))
+  const numbered = [...half('new').querySelectorAll('.d-num:not(.d-fold) > div')].map(el => Math.round(el.getBoundingClientRect().height))
+  expect(Math.max(...wrapped) > 2 * Math.min(...wrapped) && JSON.stringify(wrapped) === JSON.stringify(numbered), `the numbers stand by their wrapped lines: ${wrapped} / ${numbered}`)
+  expect(box.querySelector('.diff-lines').classList.contains('wrap') && half('new').scrollWidth === half('new').clientWidth && wrapButton.getAttribute('aria-pressed') === 'true', 'the wrap button wraps')
   expect(JSON.stringify(prefs.at(-1)) === JSON.stringify(['split', false, true]), 'wrapping is remembered: ' + JSON.stringify(prefs.at(-1)))
-  box.querySelector('.d-fold').click()
+  const reads = () => calls.filter(([n, i]) => n==='range.diff' && i.root==='/ws')
+  const chosen = prefs.length
+  box.querySelector('.d-fold[role=button]').click()
   await frame()
-  expect(JSON.stringify(prefs.at(-1)) === JSON.stringify(['split', true, true]) && calls.some(([n, i]) => n==='range.diff' && i.root==='/ws' && i.wholeFile===true), 'a click on a fold shows the whole file')
+  expect(prefs.length === chosen && reads().at(-1)[1].wholeFile === true && !box.querySelector('.d-text .d-fold') && half('old').querySelector('.d-code[data-old="1"]'), 'a click on a wave shows its lines, and Whole file stays off')
   ws.dispose()
+  // Unequal halves: no empty rows, one scroll down for both.
+  const uneven = mountDiff(box, {...options, root:'/uneven', mode:'split', wholeFile:true, files:[{...wfile, path:'u.txt'}]})
+  await frame()
+  await frame()
+  const rowTop = (side, line) => half(side).querySelector(`.d-code[data-${side}="${line}"]`).getBoundingClientRect().top - pane().getBoundingClientRect().top
+  const lh = half('old').querySelector('.d-code').getBoundingClientRect().height
+  expect(Math.round(rowTop('old', 3) - rowTop('old', 2)) === lh && Math.round(rowTop('new', 15) - rowTop('new', 2)) === 13 * lh, 'the half without the added lines has no empty rows for them')
+  expect(half('old').querySelectorAll('.d-block.none.added').length === 2 && half('new').querySelectorAll('.d-block.none.deleted').length === 1, 'a thin line stands where the other half has lines')
+  const key = (shiftKey = false) => document.dispatchEvent(new KeyboardEvent('keydown', {key:'F7', shiftKey, bubbles:true}))
+  const third = half('new').clientHeight / 3
+  key()
+  await frame()
+  // The old half's line 11, deleted, and the new half's line 23, which follows it there.
+  expect(Math.abs(rowTop('old', 11) - third) < 2 && Math.abs(rowTop('new', 23) - third) < 2, `F7 brings the block to a third of the view, level in both halves: ${rowTop('old', 11)} / ${rowTop('new', 23)} of ${third}`)
+  key()
+  await frame()
+  const end = pane().scrollTop
+  pane().scrollTop = 1e6
+  await frame()
+  const bottoms = [half('old'), half('new')].map(el => Math.round(el.getBoundingClientRect().top + el.clientHeight - el.querySelector('.d-text').lastElementChild.getBoundingClientRect().bottom))
+  expect(end > 0 && bottoms.every(gap => gap >= 0 && gap <= 1), 'both halves end at the bottom of the view: ' + bottoms)
+  // The old half is shorter: a wheel over it stops at its end, over the new one goes on.
+  half('old').querySelector('.d-code').dispatchEvent(new WheelEvent('wheel', {deltaY:-100, bubbles:true}))
+  pane().scrollTop = 0
+  await frame()
+  await frame()
+  pane().scrollTop = 1e6
+  await frame()
+  await frame()
+  const stopped = pane().scrollTop
+  half('new').querySelector('.d-code').dispatchEvent(new WheelEvent('wheel', {deltaY:100, bubbles:true}))
+  pane().scrollTop = 1e6
+  await frame()
+  await frame()
+  expect(stopped < pane().scrollTop && Math.round(rowTop('new', 73) + lh) <= half('new').clientHeight + 1, `the wheel over the shorter half stops at its end: ${stopped} of ${pane().scrollTop}`)
+  // A selection started in one half and dragged over the other stays in its half, down to the line level with the pointer.
+  pane().scrollTop = 0
+  await frame()
+  await frame()
+  const start = half('old').querySelector('.d-code[data-old="1"]')
+  const mouse = (target, type, x, y) => target.dispatchEvent(new MouseEvent(type, {clientX:x, clientY:y, button:0, buttons:type==='mouseup' ? 0 : 1, bubbles:true, cancelable:true}))
+  getSelection().setBaseAndExtent(start.querySelector('.cx').firstChild, 0, start.querySelector('.cx').firstChild, 0)
+  mouse(start, 'mousedown', start.getBoundingClientRect().left + 12, start.getBoundingClientRect().top + 5)
+  mouse(half('new'), 'mousemove', half('new').getBoundingClientRect().left + 100, pane().getBoundingClientRect().top + 3.5 * lh)
+  await frame()
+  await frame()
+  const taken = getSelection().toString()
+  mouse(half('new'), 'mouseup', half('new').getBoundingClientRect().left + 100, pane().getBoundingClientRect().top + 3.5 * lh)
+  expect(taken.split('\n').join('|') === 'a|b 😀 漢字|same 0|same 1', 'the selection left its half: ' + taken.slice(0, 80))
+  uneven.dispose()
   // The working copy read again: the same answer leaves the code alone, and brings it back after a failure.
   let fail = false
   const request = window.orca.plugin.request
   window.orca.plugin.request = (name, input) => (name==='range.diff' && fail ? Promise.reject(Error('git is busy')) : request(name, input))
-  const working = mountDiff(box, {...options, root:'/working', mode:'split', files:[{...wfile, path:'z.txt', to:'worktree'}]})
+  const working = mountDiff(box, {...options, root:'/working', mode:'split', wholeFile:true, files:[{...wfile, path:'z.txt', to:'worktree'}]})
   await frame()
   await frame()
-  const first = box.querySelector('.d-row')
+  const first = box.querySelector('.d-code')
   expect(box.querySelector('.diff-revs').textContent.includes('Working copy'), 'the new half is the working copy')
-  // A jump down a long file scrolls the code alone: were the page taller than the window, the header would leave with it.
+  // A long file scrolls inside the view: were the page taller than the window, the header would leave with it.
   const codeBody = box.querySelector('.diff-body')
-  ;[...box.querySelectorAll('.d-row')].at(-1).scrollIntoView({ block: 'center' })
-  expect(codeBody.scrollTop > 0 && scrollY === 0, `the page scrolled by ${scrollY} px, the code by ${codeBody.scrollTop} px`)
-  codeBody.scrollTop = 0
+  codeBody.scrollTop = 6000
   await frame()
-  expect(reaches() && codeBody.scrollHeight > codeBody.clientHeight, 'the scroll bars of a long diff stay at the bottom of the view')
+  expect(codeBody.scrollTop === 6000 && reaches(), 'the halves of a long diff stay in view')
+  scrollTo(0, 1e6)
+  expect(scrollY === 0, `the page scrolls by ${scrollY} px`)
+  codeBody.scrollTop = 0
   await working.reload()
-  expect(box.querySelector('.d-row') === first, 'the same diff is not drawn again')
+  expect(box.querySelector('.d-code') === first, 'the same diff is not drawn again')
   fail = true
   await working.reload()
   expect(box.querySelector('.diff-body').textContent === 'git is busy', 'a failure is told')
   fail = false
   await working.reload()
-  expect(box.querySelector('.d-row'), 'the same diff comes back after a failure')
+  expect(box.querySelector('.d-code'), 'the same diff comes back after a failure')
   working.dispose()
   {
     // Notes there need no review: the button to write one, the version the diff was read at, and the uncommitted files as the view.
@@ -267,27 +333,31 @@ async function run() {
   const zoomed = mountDiff(box, {...options, root:'/zoom', mode:'split', wholeFile:true, files:[{...wfile, path:'z.txt'}]})
   await frame()
   await frame()
-  const pane = box.querySelector('.diff-body')
-  pane.scrollTop = 6000
+  pane().scrollTop = 6000
   await frame()
-  const topRow = () => [...box.querySelectorAll('.d-row')].findIndex(row => row.getBoundingClientRect().bottom > pane.getBoundingClientRect().top + 1)
+  const topRow = () => [...half('new').querySelectorAll('.d-code')].findIndex(row => row.getBoundingClientRect().bottom > pane().getBoundingClientRect().top + 1)
   const topBefore = topRow()
   for (const size of ['14px', '15px', '18px', '13px']) {
     zoomed.keepPlace(() => document.documentElement.style.setProperty('--editor-size', size))
     // Rows that come near the view are laid out over the next frames.
     for (let i = 0; i < 6; i++) await frame()
     // Row 2 was drawn before the scroll and is far out of view now.
-    const [far, line] = [box.querySelectorAll('.d-row')[2].getBoundingClientRect().height, parseFloat(getComputedStyle(box.querySelector('.diff-lines')).lineHeight)]
+    const [far, line] = [box.querySelectorAll('.d-code')[2].getBoundingClientRect().height, parseFloat(getComputedStyle(box.querySelector('.diff-lines')).lineHeight)]
     expect(far === line, `a row out of view is ${far}px tall at ${size}, a line ${line}px`)
     expect(getComputedStyle(box.querySelector('.diff-lines')).fontSize === size && topBefore > 200 && topRow() === topBefore, `zoom to ${size} moved the view from row ${topBefore} to ${topRow()}`)
   }
   document.documentElement.style.removeProperty('--editor-size')
   zoomed.dispose()
-  // An added file has no old version: its half says so.
-  const added = mountDiff(box, {...options, root:'/added', files:[file], wrap:false})
+  // An added file has no old version, a deleted one no new version: one half, one label, one column of numbers, in both layouts.
+  const added = mountDiff(box, {...options, root:'/added', mode:'split', files:[file, {...file, path:'gone.txt', status:'D'}], wrap:false})
   await frame()
   await frame()
-  expect(box.querySelector('.diff-rev .hash')?.textContent === 'empty', 'the old half of an added file is empty: ' + box.querySelector('.diff-rev .hash')?.textContent)
+  const single = (tone) => box.querySelectorAll('.d-half').length === 1 && box.querySelectorAll('.diff-rev').length === 1 && box.querySelector(`.d-run.${tone}`) && !box.querySelector('.d-links') && box.querySelector('.d-num').children.length === 1
+  expect(single('add') && box.querySelector('.d-code').dataset.new === '1', 'an added file is shown in one half')
+  document.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowRight', bubbles:true}))
+  await frame()
+  await frame()
+  expect(single('del') && box.querySelector('.d-num').textContent === '1\n2', 'a deleted file is shown in one half')
   added.dispose()
   // A note's text: one outline across the spans highlighting cuts it into.
   const marked = mountDiff(box, {...options, review:true, branch:'topic', head:file.to})

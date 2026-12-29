@@ -1,4 +1,5 @@
 import type { DiffHunk, FileDiff } from '../shared/protocol.ts'
+import { CONTEXT_LINES } from '../shared/diffwire.ts'
 import type { Git } from './git.ts'
 import { t } from '../shared/i18n.ts'
 
@@ -67,7 +68,7 @@ export async function readFileDiff(git: Git, hash: string, path: string, oldPath
   const parents = (await git.out(['rev-list', '--parents', '-n1', hash, '--'])).trim().split(' ').slice(1)
   const paths = [...(oldPath && oldPath !== path ? [literal(oldPath)] : []), literal(path)]
   // --no-color: -c color.ui=false does not override a color.diff=always the user set, and coloured lines parse as no hunk.
-  const options = ['--no-color', '--no-ext-diff', '--no-textconv', '--full-index', '-M', `-U${wholeFile ? 1_000_000 : 3}`]
+  const options = ['--no-color', '--no-ext-diff', '--no-textconv', '--full-index', '-M', `-U${wholeFile ? 1_000_000 : CONTEXT_LINES + 1}`]
   const args = parents.length
     ? ['diff', ...options, parents[0], hash, '--', ...paths]
     : ['diff-tree', '-p', '--root', '--no-commit-id', ...options, hash, '--', ...paths]

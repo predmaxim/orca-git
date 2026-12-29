@@ -46,3 +46,28 @@ test('the diff of a long file or of long lines fits in an answer Orca takes', as
     rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })
+
+// The tab shows four unchanged lines around a change; the fifth tells it that the file goes on.
+test('git gives five unchanged lines around a change, fewer where the file ends', async () => {
+  const root = fixture()
+  try {
+    const text = (changed: number) => Array.from({ length: 30 }, (_, i) => (i + 1 === changed ? 'changed' : `line ${i + 1}`)).join('\n') + '\n'
+    writeFileSync(join(root, 'a.txt'), text(0))
+    sh(root, 'add', '.')
+    sh(root, 'commit', '-qm', 'a')
+    const from = sh(root, 'rev-parse', 'HEAD')
+    const worker = await mountWorker(main, { host: host(root) })
+    const around = async (changed: number, to: 'worktree' | 'commit') => {
+      writeFileSync(join(root, 'a.txt'), text(changed))
+      if (to === 'commit') sh(root, 'commit', '-qam', `line ${changed}`)
+      const wire = (await worker.request('range.diff', { root, from, to: to === 'commit' ? sh(root, 'rev-parse', 'HEAD') : to, path: 'a.txt' })) as unknown as WireDiff
+      return fromWire(wire).hunks.map(({ lines }) => [lines.findIndex((line) => line.kind !== ' '), [...lines].reverse().findIndex((line) => line.kind !== ' ')])
+    }
+    assert.deepEqual(await around(15, 'worktree'), [[5, 5]])
+    assert.deepEqual(await around(26, 'worktree'), [[5, 4]])
+    assert.deepEqual(await around(15, 'commit'), [[5, 5]])
+    await worker.deactivate()
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }
+})

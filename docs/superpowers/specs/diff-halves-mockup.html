@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>Дифф как в WebStorm: макет</title>
+<style>
+body{margin:0;background:var(--background,#0a0a0a);color:var(--foreground,#ddd);font:13px/1.45 var(--font-sans,system-ui,sans-serif)}
+h3{font-size:13px;font-weight:600;margin:16px 0 6px}h3:first-child{margin-top:0}
+.ws{--bg:#191a1c;--fg:#bcbec4;--num:#4b5059;--add:#294436;--del:#484a4a;--mod:#385570;--mod2:color-mix(in srgb,#385570 40%,#191a1c);--wave:#555;--line:#323438;
+  position:relative;background:var(--bg);color:var(--fg);border:1px solid #2b2d30;border-radius:6px;overflow:hidden;color-scheme:dark;font:12.5px/21px "JetBrains Mono",var(--font-mono,ui-monospace,monospace)}
+.revs{display:flex;background:#0e0e0f;border-bottom:1px solid #2b2d30;font:12px/26px var(--font-sans,system-ui,sans-serif);color:#9a9da3}.revs>*{flex:1;padding:0 10px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.revs b{color:#ddd;font-weight:500;margin-right:6px}
+.body{position:relative;overflow:auto;scrollbar-width:thin;height:var(--h)}
+.stage{position:sticky;top:0;height:var(--h);overflow:clip;isolation:isolate;display:grid;grid-template-columns:minmax(0,1fr) 112px minmax(0,1fr)}
+.col{position:relative;overflow:clip}.in{position:absolute;top:0;left:0;min-width:100%;width:max-content;will-change:transform}.hb{position:absolute;bottom:0;left:0;right:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;z-index:2}.hb>div{height:1px}
+.l{height:21px;white-space:pre;padding:0 10px;overflow:hidden;position:relative}
+.seg.add .l,.seg.add .n{background:var(--add)}.seg.del .l,.seg.del .n{background:var(--del)}.seg.mod .l{background:var(--mod2)}.seg.mod .n{background:var(--mod)}
+.seg.mod .l.eol{background:linear-gradient(to right,var(--mod2) var(--x),var(--mod) var(--x))}.w{background:var(--mod)}
+.gut{position:relative;overflow:clip;border-left:1px solid var(--line);border-right:1px solid var(--line)}
+.nums{position:absolute;top:0;width:44px;color:var(--num);will-change:transform}.nums.o{left:0}.nums.n2{right:0}.n{height:21px;text-align:center}
+svg{position:absolute;inset:0;z-index:-1;width:100%;height:100%;pointer-events:none;overflow:visible}
+.fold{height:21px;position:relative;cursor:pointer}.chip{position:absolute;left:22px;top:0;background:#2a2c30;color:#858a94;border-radius:3px;padding:0 5px;z-index:1}
+.card{width:var(--cw);transform:translateX(var(--sx,0px));font:13px/1.45 var(--font-sans,system-ui,sans-serif);padding:6px 10px 10px;height:104px;box-sizing:border-box}.card>div{border:1px solid #ffffff26;border-radius:8px;background:#222326;height:100%;box-sizing:border-box;padding:8px 10px;color:#ddd;overflow:hidden}.card small{display:block;color:#9a9da3;border-bottom:1px solid #ffffff14;padding-bottom:5px;margin-bottom:6px;font-size:12px}
+.k{color:#cf8e6d}.s{color:#6aab73}.f{color:#56a8f5}.p{color:#c77dbb}
+.one{display:grid;grid-template-columns:44px minmax(0,1fr)}.one .n{background:var(--add)}.one .l{background:var(--add)}.one .rest{height:42px;border-right:1px solid var(--line)}
+</style></head><body>
+<h3>Правки в файле: прокрути вниз и вбок (Shift + колесо), половины идут вместе</h3>
+<div class="ws" id="split"></div>
+<h3>Новый файл: одно окно</h3>
+<div class="ws"><div class="revs"><span><b>Рабочая копия</b>src/library/duration/bitrates.ts</span></div><div class="one" id="one"></div></div>
+<script>
+const C=(...t)=>({t:'ctx',old:t,new:t}),B=(o,n)=>({t:o.length&&n.length?'mod':n.length?'add':'del',old:o,new:n}),F=(count,name)=>({t:'fold',count,name}),N=(who,text)=>({t:'card',who,text})
+const doc=[
+ C("import { createStore } from './store';","import { formatTime } from '../shared/formatTime';","import { readTags } from '../library/tags/readTagsFromAudioFile';"),
+ B([],["import { estimateDuration } from '../library/duration/estimateDuration/estimateDurationFromBitrate';"]),
+ C("","export function addTrack(list: Playlist, file: AudioFile) {","  const tags = readTags(file);","  if (!tags) {"),
+ F(6,""),
+ C("  const position = list.tracks.length;","","  const track = {","    id: file.id,"),
+ B(["    label: tags.title,"],["    label: tags.title ?? file.name,","    length: estimateDuration(tags, file.size),"]),
+ N("Строка 20 · новая","Если битрейта в тегах нет, длина получится нулевой?"),
+ C("  };","","  return insertAt(list, position, track);","}"),
+ F(41,"RepeatMode"),
+ C("  One = 'one',","  All = 'all',","}",""),
+ B([],["export const shuffle = (tracks: Track[], seed: number) => {","  const random = createRandom(seed);","  return sortBy(tracks, () => random());","};",""]),
+ C("export const totalLength = (list: Playlist) => {","  const seconds = sum(list.tracks, 'length');","  return formatTime(seconds);","};"),
+ F(28,""),
+ C("export function savePlaylist(list: Playlist) {","  const store = createStore('playlists');","","  // players before 2.0"),
+ B(["  if (list.version === 1) {","    store.set(list.id, upgrade(list));","    return;","  }",""],[]),
+ C("  store.set(list.id, list);","}","","export default savePlaylist;"),
+ F(12,"")]
+const L=21,H=+(new URLSearchParams(location.search).get('h')||470)
+const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;')
+const hl=s=>{const c=Array(s.length).fill('');const m=(re,k)=>{for(const x of s.matchAll(re))for(let i=x.index;i<x.index+x[0].length;i++)c[i]||(c[i]=k)};m(/'[^']*'/g,'s');m(/\/\/.*/g,'c');m(/\b(import|from|export|const|function|return|if|enum|type|typeof|default|undefined)\b/g,'k');m(/\b\w+(?=\()/g,'f');m(/(?<=\.)\w+|\b\w+(?=: )/g,'p');return c}
+// Words, punctuation and line ends of a block matched as WebStorm does; a word that starts its line on both sides wins, other ties go to the last match.
+function words(a,b){const tok=t=>[...t.matchAll(/[\p{L}\p{N}_$]+|\n|[^\s]/gu)].map(m=>({s:m[0],a:m.index,b:m.index+m[0].length}));const A=tok(a),Z=tok(b),d=Array.from({length:A.length+1},()=>new Uint16Array(Z.length+1)),first=(t,x)=>!t.slice(t.lastIndexOf('\n',x.a-1)+1,x.a).trim(),val=(x,y)=>(/\w/.test(x.s)?10:2)+(first(a,x)&&first(b,y)||/\W/.test(x.s)&&A[A.indexOf(x)-1]?.s===Z[Z.indexOf(y)-1]?.s?1:0)
+ for(let i=1;i<=A.length;i++)for(let j=1;j<=Z.length;j++)d[i][j]=Math.max(d[i-1][j],d[i][j-1],A[i-1].s===Z[j-1].s?d[i-1][j-1]+val(A[i-1],Z[j-1]):0)
+ const m=[];for(let i=A.length,j=Z.length;i&&j;)A[i-1].s===Z[j-1].s&&d[i][j]===d[i-1][j-1]+val(A[i-1],Z[j-1])?m.unshift([A[--i],Z[--j]]):d[i][j-1]===d[i][j]?j--:i--
+ const out=[[],[]];let p=0,q=0;for(const [x,y] of [...m,[{a:a.length,b:0},{a:b.length,b:0}]]){let [s,e,u,v]=[p,x.a,q,y.a];while(s<e&&u<v&&a[s]===b[u]&&/\s/.test(a[s]))s++,u++;while(s<e&&u<v&&a[e-1]===b[v-1]&&/\s/.test(a[e-1]))e--,v--;if(a.slice(s,e).trim())out[0].push([s,e]);if(b.slice(u,v).trim())out[1].push([u,v]);p=x.b;q=y.b}return out}
+function lineHtml(s,ranges=[]){const c=hl(s);let h='',k='\0';for(let i=0;i<s.length;i++){const w=ranges.some(([a,b])=>i>=a&&i<b),n=c[i]+(w?' w':'');if(n!==k){h+=(k==='\0'?'':'</span>')+`<span class="${n}">`;k=n}h+=esc(s[i])}return h+(s?'</span>':'')}
+const side={old:{h:'',n:'',y:0,num:1},new:{h:'',n:'',y:0,num:1}},segs=[];let S=0
+for(const x of doc){const seg={t:x.t,s:S};const w=x.t==='mod'?words(x.old.join('\n')+'\n',x.new.join('\n')+'\n'):[[],[]]
+ for(const [i,k] of ['old','new'].entries()){const c=side[k];seg[k]=c.y;let hh=0
+  if(x.t==='fold'){c.h+=`<div class="fold" title="${x.count} строк без изменений">${x.name?`<span class="chip">${x.name}</span>`:''}</div>`;c.n+='<div class="n"></div>';c.num+=x.count;hh=L}
+  else if(x.t==='card'){if(k==='new'){hh=104;c.h+=`<div class="card"><div><small>${x.who}</small>${x.text}</div></div>`;c.n+=`<div style="height:104px"></div>`}}
+  else{let at=0;c.h+=`<div class="seg ${x.t}">`;c.n+=`<div class="seg ${x.t}">`;for(const s of x[k]){const r=w[i].map(([a,b])=>[a-at,b-at]).filter(([a,b])=>b>0&&a<=s.length);const eol=r.find(([a,b])=>b>s.length);c.h+=`<div class="l${eol?' eol':''}" ${eol?`style="--x:calc(10px + ${s.length}ch)"`:''}>${lineHtml(s,r)}</div>`;c.n+=`<div class="n">${c.num++}</div>`;at+=s.length+1}c.h+='</div>';c.n+='</div>';hh=x[k].length*L}
+  c.y+=hh;seg[k+'H']=hh}
+ S+=Math.max(seg.oldH,seg.newH);segs.push(seg)}
+const el=document.querySelector('#split');el.style.setProperty('--h',H+'px')
+el.innerHTML=`<div class="revs"><span><b>7c40d1ef</b>src/player/playlist.ts</span><span><b>Рабочая копия</b>src/player/playlist.ts</span></div><div class="body"><div class="stage"><div class="col"><div class="in">${side.old.h}</div><div class="hb"><div></div></div></div><div class="gut"><div class="nums o">${side.old.n}</div><div class="nums n2">${side.new.n}</div></div><div class="col"><div class="in">${side.new.h}</div><div class="hb"><div></div></div></div><svg></svg></div><div class="range"></div></div>`
+const body=el.querySelector('.body'),svg=el.querySelector('svg'),ins=el.querySelectorAll('.in'),nums=el.querySelectorAll('.nums'),gut=el.querySelector('.gut')
+const color={add:'var(--add)',del:'var(--del)',mod:'var(--mod)'}
+const wave=(x1,x2,y,step=4)=>{let d='',up=-1;for(let x=x1+2*step;x<=x2;x+=2*step){d+=`q${step},${up*5} ${2*step},0`;up=-up}return d}
+// One scroll position `s` for both halves: the line a third of the view down is kept level, a half with no more text stays.
+const K=['old','new'],cols=el.querySelectorAll('.col'),bars=el.querySelectorAll('.hb'),sx=[0,0]
+const pos=(k,at)=>{for(const g of segs)if(at<g.s+Math.max(g.oldH,g.newH))return g[k]+Math.min(at-g.s,g[k+'H']);return side[k].y}
+const most=k=>Math.max(0,side[k].y+12-H),offset=(k,s)=>Math.max(0,Math.min(pos(k,s+H/3)-H/3,most(k)))
+// Where each half reaches its end: the scroll goes to the further one, a wheel over the shorter half only to its own.
+const limit=K.map(k=>{let a=0,b=S+H;while(b-a>.5){const m=(a+b)/2;offset(k,m)>=Math.min(most(k),side[k].y-H/3)-.01?b=m:a=m}return Math.ceil(b)})
+el.querySelector('.range').style.height=Math.max(...limit)+'px'
+const sideOf=x=>x<gut.getBoundingClientRect().left+gut.offsetWidth/2?0:1
+const room=i=>Math.max(0,ins[i].offsetWidth-cols[i].clientWidth)
+// The half that leads scrolls to `x`; the other follows as far as it goes, and joins again on the way back.
+function sideways(i,x){const to=Math.max(0,Math.min(x,room(i)));if(to===sx[i])return;sx[i]=to;sx[1-i]=Math.min(sx[i],room(1-i));for(const j of [0,1])if(Math.round(bars[j].scrollLeft)!==Math.round(sx[j]))bars[j].scrollLeft=sx[j];draw()}
+bars.forEach((bar,i)=>{bar.firstChild.style.width=ins[i].offsetWidth+'px';bar.addEventListener('scroll',()=>{if(Math.abs(bar.scrollLeft-sx[i])>1)sideways(i,bar.scrollLeft)},{passive:true})})
+body.addEventListener('wheel',e=>{const dx=Math.abs(e.deltaX)>Math.abs(e.deltaY)?e.deltaX:e.shiftKey?e.deltaY:0,i=sideOf(e.clientX)
+ if(dx){sideways(i,sx[i]+dx);e.preventDefault();return}
+ if(e.deltaY>0&&body.scrollTop+e.deltaY>limit[i]){body.scrollTop=Math.max(body.scrollTop,limit[i]);e.preventDefault()}},{passive:false})
+function draw(){const top=body.scrollTop,off={old:offset('old',top),new:offset('new',top)}
+ K.forEach((k,i)=>{ins[i].style.transform=`translate(${-sx[i]}px,${-off[k]}px)`;nums[i].style.transform=`translateY(${-off[k]}px)`;ins[i].style.setProperty('--sx',sx[i]+'px');ins[i].style.setProperty('--cw',cols[i].clientWidth+'px')});window.state={top,off,sx:[...sx],limit,room:[room(0),room(1)],most:[most('old'),most('new')]}
+ const g0=gut.offsetLeft,W=svg.clientWidth,a=g0+45,b=g0+gut.offsetWidth-45,m=(b-a)*.3;let h=''
+ for(const g of segs){const o=g.old-off.old,n=g.new-off.new;if(Math.max(o+g.oldH,n+g.newH)<-60||Math.min(o,n)>H+60)continue
+  if(color[g.t]){const o2=o+g.oldH,n2=n+g.newH;h+=`<path fill="${color[g.t]}" d="M${a},${o}C${a+m},${o} ${b-m},${n} ${b},${n}V${n2}C${b-m},${n2} ${a+m},${o2} ${a},${o2}Z"/>`
+   if(!g.oldH)h+=`<path stroke="${g.t==='add'?'#447152':'#43698d'}" d="M0,${o-.5}H${a}"/>`;if(!g.newH)h+=`<path stroke="#656e76" d="M${b},${n-.5}H${W}"/>`}
+  if(g.t==='fold'){const yo=o+10.5,yn=n+10.5;h+=`<path fill="none" stroke="var(--wave)" d="M0,${yo}${wave(0,a,yo)}"/><path fill="none" stroke="var(--wave)" d="M${a-4},${yo}C${a+m+6},${yo} ${b-m-6},${yn} ${b},${yn}${wave(b,W+8,yn)}"/>`}}
+ svg.innerHTML=h}
+body.addEventListener('scroll',draw,{passive:true});new ResizeObserver(draw).observe(body);draw()
+document.querySelector('#one').innerHTML=["export const BITRATES = [128, 192, 320];","export type Bitrate = (typeof BITRATES)[number];"].map((s,i)=>`<div class="n">${i+1}</div><div class="l">${lineHtml(s)}</div>`).join('')+'<div class="rest"></div><div></div>'
+window.ready=true
+</script></body></html>

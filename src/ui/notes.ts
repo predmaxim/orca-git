@@ -4,14 +4,13 @@ import { t, type MessageKey } from '../shared/i18n.ts'
 import { WORKTREE } from '../shared/changes.ts'
 import { draftCoordinates, lastAnswer, MAX_BODY, MAX_IMAGES, MAX_QUOTE, MAX_REVIEW_SKILLS, neverSent, noteBlob, noteFileIndex, stateOf, unsentOf } from '../shared/notes.ts'
 import { api, copyText, errorMessage, orca } from './api.ts'
-import type { DiffMode } from './diff.ts'
 import { h, icon, ICONS } from './dom.ts'
 import { fullDate, hhmm, relativeDate, shortHash } from './format.ts'
 import { markRange } from './highlight.ts'
 import { disposeImages, thumbnail, uploadImage } from './images.ts'
 import { mdDom } from './markdown.ts'
 import { closePopups, showMenu, showPopover, type MenuEntry } from './menu.ts'
-import { active, authorOf, anchor, continues, coveredRange, marksUnsent, notesText, pickSide, placedSide, showsVerdict, sideLines, unsent, whereOf } from './notemodel.ts'
+import { active, authorOf, anchor, continues, coveredRange, marksUnsent, notesText, placedSide, showsVerdict, sideLines, unsent, whereOf } from './notemodel.ts'
 import { readDrafts, writeDraft, type ReviewDraft as Draft } from './reviewdrafts.ts'
 import { browseDir, skillName, skillSuggestions } from './skillmodel.ts'
 
@@ -19,12 +18,12 @@ export interface NotesView {
   /** The header buttons: Notes (N) with the threads not resolved, Review skills, and Send to an agent (N) while a thread is unsent. */
   buttons: HTMLElement[]
   openList(): Promise<void>
-  /** The rows that follow the row of `line` on `side`: the cards of the notes that end there, and the editor when it is open there. */
-  rowsAfter(side: NoteSide, line: number, mode: DiffMode): HTMLElement[]
+  /** What stands under `line` of `side`: the cards of the notes that end there, and the editor when it is open there. */
+  cardsAfter(side: NoteSide, line: number): HTMLElement[]
   /** The cell's HTML with the notes' ranges wrapped in <span class="note-mark">. */
   mark(html: string, side: NoteSide, line: number, length: number): string
   /** Each render, before its rows are built: the container of the rows and what it shows. */
-  attach(lines: HTMLElement, diff: FileDiff, file: SelectionFile, mode: DiffMode): void
+  attach(lines: HTMLElement, diff: FileDiff, file: SelectionFile): void
   /** Loads the notes of the repository, and with them the answers the worker reads; a failure or a warning shows in the Notes list. */
   load(): Promise<void>
   /** Shows the file of this tab the note `id` shows in and scrolls to its card, as a click on it in the list does; call it once the file is shown. Before a list of notes is applied it waits for one. */
@@ -287,6 +286,8 @@ export function mountNotes(options: {
   files: SelectionFile[]
   /** Redraws the rows, keeping the scroll position. */
   rerender(): void
+  /** Scrolls a card or the editor into view; one in view stays with `nearest`. */
+  reveal(el: HTMLElement, block: 'nearest' | 'center'): void
   /** Shows `files[index]`, with the whole file when `whole`, then calls `then`. */
   show(index: number, whole: boolean, then: () => void): void
   /** The agent the notes were last sent to, and the call that remembers a new choice. */
@@ -784,7 +785,8 @@ export function mountNotes(options: {
     if (detached) showDetached(mine)
     draw()
     options.rerender()
-    area.focus()
+    options.reveal(mine.el, 'nearest')
+    area.focus({ preventScroll: true })
   }
 
   function showDetached(e: Editor): void {
@@ -812,7 +814,7 @@ export function mountNotes(options: {
   function showEditor(open: Editor): void {
     const focus = () => {
       if (!open.el.isConnected) return false
-      open.el.scrollIntoView({ block: 'nearest' })
+      options.reveal(open.el, 'nearest')
       open.area.focus({ preventScroll: true })
       return true
     }
@@ -998,12 +1000,6 @@ export function mountNotes(options: {
             ...actions
           )
     )
-  }
-
-  /** A row of the rows' grid with `child` in the code column of `side`. */
-  function row(side: NoteSide, mode: DiffMode, child: HTMLElement): HTMLElement {
-    const at = mode === 'unified' ? 2 : side === 'old' ? 1 : 3
-    return h('div', { class: 'd-row d-notes' }, ...Array.from({ length: mode === 'unified' ? 3 : 4 }, (_, i) => h('div', null, i === at ? child : null)))
   }
 
   /**
@@ -1332,7 +1328,7 @@ export function mountNotes(options: {
     closeList?.()
     const scroll = () => {
       const found = container?.isConnected ? Array.from(container.querySelectorAll<HTMLElement>('.d-note')).find((el) => el.dataset.id === id) : undefined
-      found?.scrollIntoView({ block: 'center' })
+      if (found) options.reveal(found, 'center')
       return found !== undefined
     }
     options.show(index, false, () => {
@@ -1366,14 +1362,14 @@ export function mountNotes(options: {
   return {
     buttons: [button, skillsButton, sendButton],
     openList,
-    rowsAfter(side, line, mode) {
+    cardsAfter(side, line) {
       if (editorOnly()) return []
-      const rows = shown.filter((n) => placedSide(n) === side && n.end.line === line).map((n) => row(side, mode, card(n)))
+      const cards = shown.filter((n) => placedSide(n) === side && n.end.line === line).map(card)
       const open = editor
       // A new note's editor stands in a card of its own, headed with where it will be.
       if (open && !open.detached && !open.id && files[open.file] === file && open.anchor.side === side && open.anchor.end.line === line && open.anchor.blob === blobOf(side))
-        rows.push(row(side, mode, h('div', { class: 'd-note d-note-new' }, h('div', { class: 'd-note-head' }, where(open.anchor)), h('div', { class: 'd-note-foot editing' }, open.el))))
-      return rows
+        cards.push(h('div', { class: 'd-note d-note-new' }, h('div', { class: 'd-note-head' }, where(open.anchor)), h('div', { class: 'd-note-foot editing' }, open.el)))
+      return cards
     },
     mark(html, side, line, length) {
       // The text a new note's open editor is about stays marked, as a note's is.
@@ -1384,7 +1380,7 @@ export function mountNotes(options: {
       }
       return html
     },
-    attach(lines, next, nextFile, mode) {
+    attach(lines, next, nextFile) {
       container = lines
       diff = next
       file = nextFile
@@ -1397,8 +1393,8 @@ export function mountNotes(options: {
         pressed = true
         addButton.remove()
         const cell = (event.target as Element).closest<HTMLElement>('.d-code')
-        const kind = cell?.classList.contains('del') ? '-' : cell?.classList.contains('add') ? '+' : ' '
-        if (cell) lines.dataset.pick = pickSide(mode, cell.parentElement?.children[1] === cell ? 'left' : 'right', kind)
+        // A cell has the numbers of the sides it shows: a line of both in one column counts as new.
+        if (cell) lines.dataset.pick = cell.dataset.new === undefined ? 'old' : 'new'
         else delete lines.dataset.pick
       })
     },

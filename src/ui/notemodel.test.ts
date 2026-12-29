@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { DiffHunk, NoteMessage, ReviewNote } from '../shared/protocol.ts'
-import { active, anchor, continues, coveredRange, fromBase64, GROUP_GAP_MS, marksUnsent, notesText, pickSide, placedSide, showsVerdict, sideLines, toBase64, unsent, uploadParts, whereOf } from './notemodel.ts'
+import { active, anchor, continues, coveredRange, fromBase64, GROUP_GAP_MS, marksUnsent, notesText, placedSide, showsVerdict, sideLines, toBase64, unsent, uploadParts, whereOf } from './notemodel.ts'
 import { neverSent } from '../shared/notes.ts'
 
 const hunks: DiffHunk[] = [
@@ -18,13 +18,6 @@ const hunks: DiffHunk[] = [
   }
 ]
 
-test('the side comes from where the selection starts', () => {
-  assert.equal(pickSide('split', 'left', ' '), 'old')
-  assert.equal(pickSide('split', 'right', ' '), 'new')
-  assert.equal(pickSide('unified', 'left', '-'), 'old')
-  assert.equal(pickSide('unified', 'left', '+'), 'new')
-  assert.equal(pickSide('unified', 'left', ' '), 'new')
-})
 test('a selection inside one line', () => {
   assert.deepEqual(anchor(sideLines(hunks, 'new'), { line: 1, col: 6 }, { line: 1, col: 11 }), { start: { line: 1, col: 6 }, end: { line: 1, col: 11 }, quote: 'a = 2' })
 })

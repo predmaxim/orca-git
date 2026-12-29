@@ -114,19 +114,26 @@ right-click menu to rewrite history. The interface follows Orca's language (Engl
   changes, ‹ / › the files with "1/12 files", Side by side and Unified, **Wrap long lines**, **Whole file**,
   **Go to file**), the file's folder muted and its name in bold, "N changes" (the blocks F7 goes through),
   then the review's notes count and **To agent**; under it, the revision of each half with a lock, its short
-  hash and path ("empty" for the side an added or deleted file does not have). Where git left unchanged lines out, a row says "N unchanged lines" instead of a
-  `@@ -a +b @@` header; a click (or Enter) on it shows the whole file. Long lines do not wrap: each half
-  scrolls sideways on its own, with its scroll bar at the bottom of the tab however short the diff is, a sideways
-  gesture or Shift with the wheel over it, or a selection dragged past its edge, while the line numbers stay; **Wrap long lines** wraps them instead, and the choice is kept like
-  Side by side and Whole file. Side by side or unified, with changed words highlighted and syntax
+  hash and path. **Side by side**: each half runs on with its own text, without empty rows for what only the other one has;
+  the line numbers stand in the middle, and a band between them joins the two sides of a change: green for added lines,
+  gray for deleted ones, blue for lines changed in place, whose changed words are marked stronger. The words are compared over
+  the whole block of changes, not line by line. The halves scroll as one, down and sideways: the half under the pointer
+  leads and stops at its own end, the other follows as far as it goes and joins again on the way back. A selection stays in
+  the half it starts in. An added or a deleted file has one half. **Unified** shows a changed line deleted and added, in one column.
+  Four unchanged lines stay around a change; the rest is folded into a wave, which a click (or Enter) opens in that
+  place, while **Whole file** opens them all. The wave names the function or type the code under it is in when its
+  first line is hidden: the outermost one, as git names a hunk, for languages that start a declaration at the edge of the line.
+  Long lines do not wrap: the wheel with Shift, a sideways gesture or a selection dragged past the edge scrolls a half
+  sideways, while the line numbers and the notes stay; **Wrap long lines** wraps them instead, and the choice is kept like
+  Side by side and Whole file. Syntax
   highlighting for 24 languages, in the colors the **Diff colors** setting picks. **WebStorm** (the
   default): WebStorm 2026.2's Islands Dark and Islands Light, the editor background included, gray
-  deleted lines, no hatching on the side without lines, in JetBrains Mono with WebStorm's line height
+  deleted lines and blue changed ones, in JetBrains Mono with WebStorm's line height
   (1.2 of the font's height, 21 px at 13 px), the font bundled with the plugin. **Orca**: the colors and font of
   Orca's file editor with a theme that brings no editor colors of its own (Monaco's dark and light themes),
   because Orca does not pass a theme's editor colors to plugins
   ([stablyai/orca#40879](https://github.com/stablyai/orca/issues/40879)); a theme with its own editor
-  colors shows other colors in Orca's editor. The highlighter knows tokens, not meaning: it cannot tell a
+  colors shows other colors in Orca's editor. There a line changed in place is red on the old side and green on the new one. The highlighter knows tokens, not meaning: it cannot tell a
   local function from a global one the way WebStorm does, so a few names are colored by their place
   instead (parameters plain, object keys and properties as fields). A change of the setting applies at
   once. The code has the size of Orca's file editor, and Orca's editor zoom (Ctrl with +, - or 0) changes both; the line at the
@@ -135,7 +142,7 @@ right-click menu to rewrite history. The interface follows Orca's language (Engl
   deleted: the colors of the file statuses) and, over them, a yellow mark for each review note (faded
   when resolved). The marks are measured from the rows shown, so they follow wrapped lines and opened
   cards; a hover names the lines (and the note's first line), a click scrolls there. Jump between
-  changes with F7 / Shift+F7 and between the files of the selection it was opened from with ← / → (keys or header buttons) or Alt+↑ /
+  changes with F7 / Shift+F7, which bring a change to a third of the view, where the halves are level, and between the files of the selection it was opened from with ← / → (keys or header buttons) or Alt+↑ /
   Alt+↓ (counter "3/5 files"); a held key runs through the counter and loads the file it stops on when it
   comes up, since Orca refuses a plugin more than 120 requests in 10 s; the panel's Files section highlights the file the tab shows. Orca builds
   the tab anew each time it is shown again (another tab of its group was in front): it says "Loading…" until the
