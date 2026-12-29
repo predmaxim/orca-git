@@ -25,15 +25,15 @@ export function append(el: Element, children: Child[]): void {
 
 /**
  * A path one can read at a glance: its last name stands out, the folders before it are muted, with air around the slashes, and
- * give way first where room is short. `cls` places it; the whole path is in the tip.
+ * give way first where room is short. `cls` places it. The path is in its tip, unless the row it stands in tells more (`tip` false).
  */
-export function pathLabel(path: string, cls: string): HTMLElement {
+export function pathLabel(path: string, cls: string, tip = true): HTMLElement {
   const names = path.split('/')
   const own = names.pop()!
   const slash = () => h('span', { class: 'path-slash' }, '/')
   return h(
     'span',
-    { class: `path-label ${cls}`, title: path },
+    { class: `path-label ${cls}`, title: tip && path },
     ...(names.length ? [h('span', { class: 'path-lead' }, ...names.flatMap((name, i) => (i ? [slash(), name] : [name]))), slash()] : []),
     h('span', { class: 'path-own' }, own)
   )

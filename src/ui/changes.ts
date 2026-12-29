@@ -243,7 +243,7 @@ export function mountChanges(section: Section, host: ChangesHost): ChangesView {
       `/${node.path}`, 'ft-dir', inside.some((file) => file.staged !== 'conflict') ? box(boxOf(inside), namesOf(`${node.path}/`), inside) : null, () => toggleDir(node.path), node.path,
       icon(open ? 'chevronDown' : 'chevronRight'),
       folderIcon(),
-      pathLabel(node.name, 'name'),
+      pathLabel(node.name, 'name', false),
       h('span', { class: 'ft-count' }, String(node.count))
     )
     el.setAttribute('aria-expanded', String(open))

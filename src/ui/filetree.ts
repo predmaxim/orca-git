@@ -48,7 +48,7 @@ export function dirPaths(nodes: FileNode[]): string[] {
 }
 
 /** The folder of a file, after its name in a list without folders. */
-export const folderOf = (path: string): HTMLElement => pathLabel(path.slice(0, Math.max(0, path.lastIndexOf('/'))), 'dir')
+export const folderOf = (path: string): HTMLElement => pathLabel(path.slice(0, Math.max(0, path.lastIndexOf('/'))), 'dir', false)
 
 export function renderFileTree(container: HTMLElement, tree: FileNode[], host: FileTreeHost): void {
   const nodes = host.flat ? orderedFiles(tree).map((file): FileNode => ({ kind: 'file', name: file.path.slice(file.path.lastIndexOf('/') + 1), file })) : tree
@@ -87,7 +87,7 @@ export function renderFileTree(container: HTMLElement, tree: FileNode[], host: F
             icon(open ? 'chevronDown' : 'chevronRight'),
             folderIcon(),
             // Folders with nothing else in them stand in one row.
-            pathLabel(node.name, 'name'),
+            pathLabel(node.name, 'name', false),
             h('span', { class: 'ft-count' }, String(node.count))
           )
         )
